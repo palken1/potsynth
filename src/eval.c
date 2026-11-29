@@ -87,12 +87,12 @@ potsynth_eval_set_threads(potsynth_eval_workspace * ew, const int nthreads)
   if (n > ew->nalloc)
     {
       double * t = potsynth_aligned_alloc((size_t) n * ew->tstride * sizeof(double));
-      double * o = (ew->oscratch != NULL) ? malloc((size_t) n * ew->w->nfunc * sizeof(double)) : NULL;
+      double * o = (ew->oscratch != NULL) ? potsynth_aligned_alloc((size_t) n * round8(ew->w->nfunc) * sizeof(double)) : NULL;
 
       if (t == NULL || (ew->oscratch != NULL && o == NULL))
         {
           potsynth_aligned_free(t);
-          free(o);
+          potsynth_aligned_free(o);
           POTSYNTH_ERROR ("unable to allocate thread scratch", POTSYNTH_ENOMEM);
         }
 
@@ -100,7 +100,7 @@ potsynth_eval_set_threads(potsynth_eval_workspace * ew, const int nthreads)
       ew->tscratch = t;
       if (ew->oscratch != NULL)
         {
-          free(ew->oscratch);
+          potsynth_aligned_free(ew->oscratch);
           ew->oscratch = o;
         }
       ew->nalloc = n;
@@ -171,9 +171,10 @@ potsynth_eval_alloc(const size_t chunk, const potsynth_workspace * w)
   if (w->nrad > 0)
     ew->rscratch = malloc(w->nrad * sizeof(double));
 
-  /* functional values of a point for the output map, one row per thread */
+  /* functional values of a point for the output map, one row per thread; rows of whole
+   * cache lines, so that the threads' rows share no line with each other or other data */
   if (w->omap != NULL)
-    ew->oscratch = malloc((size_t) ew->nthreads * w->nfunc * sizeof(double));
+    ew->oscratch = potsynth_aligned_alloc((size_t) ew->nthreads * round8(w->nfunc) * sizeof(double));
 
   if (ew->tscratch == NULL || (w->nrad > 0 && ew->rscratch == NULL) || (w->omap != NULL && ew->oscratch == NULL))
     {
@@ -206,7 +207,7 @@ potsynth_eval_free(potsynth_eval_workspace * ew)
     free(ew->rscratch);
 
   if (ew->oscratch)
-    free(ew->oscratch);
+    potsynth_aligned_free(ew->oscratch);
 
   free(ew);
 }
@@ -349,7 +350,7 @@ eval_outputs(const size_t n, const int rows, double * out, potsynth_eval_workspa
     {
       const size_t i = (size_t) ii;
 #ifdef _OPENMP
-      double * v = ew->oscratch + (size_t) omp_get_thread_num() * nfunc;
+      double * v = ew->oscratch + (size_t) omp_get_thread_num() * round8(nfunc);
 #else
       double * v = ew->oscratch;
 #endif
