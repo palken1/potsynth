@@ -363,7 +363,11 @@ def _compiled_radial(tmpdir):
 
 def test_vsh():
     """Vector spherical harmonic models, radial functions, rows, colatitude range, model files"""
+    import shutil
     import tempfile
+    # a directory of this run's own: fixed names in the shared temporary directory clash
+    # between users (a file left by another user cannot be overwritten)
+    tmpdir = tempfile.mkdtemp(prefix="potsynth_test_")
     rng = np.random.default_rng(1)
     L, N = 20, 400
     n = potsynth.nlm(1, L)
@@ -498,7 +502,7 @@ def test_vsh():
     check(calls[0] == -10**9 + 7, f"radial function called once per point ({calls[0] + 10**9} calls for 7 points)")
 
     # a compiled radial function (needs a C compiler; skipped without one)
-    compiled = _compiled_radial(tempfile.gettempdir())
+    compiled = _compiled_radial(tmpdir)
     if compiled is None:
         print("  no C compiler: compiled radial function not tested")
     else:
@@ -554,7 +558,7 @@ def test_vsh():
 
     # model files
     mr, rad, v = models["bary"]
-    name = os.path.join(tempfile.gettempdir(), "potsynth_test_python_model.bin")
+    name = os.path.join(tmpdir, "model.bin")
     mr.write(name)
     m2 = potsynth.read(name, radial=rad)
     check(np.array_equal(m2(rr, th, ph)[0], v) and m2.info["rho"] == rad.n, "model file")
@@ -582,6 +586,8 @@ def test_vsh():
     except potsynth.DomainError:
         pass
 
+    # the compiled radial function's library stays loaded; on Windows it cannot be removed
+    shutil.rmtree(tmpdir, ignore_errors=True)
     print("  vsh, radial functions, rows, model files and colatitude range checks done")
 
 
