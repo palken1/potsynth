@@ -165,8 +165,8 @@ potsynth_fast_init(potsynth_workspace * w)
       w->half = 0.5 * w->w;
     }
 
-  /* the radial basis does not depend on the window: it is kept when the set-up is
-     repeated with a wider one */
+  /* the radial basis does not depend on the window: it is kept if the set-up is
+     repeated on a workspace that has one */
   if (w->radial_workspace_p == NULL)
     {
       if (w->nrad > 0)

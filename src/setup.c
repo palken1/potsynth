@@ -6,6 +6,7 @@
  * Copyright (C) 2026 Patrick Alken and Johnathan Burchill, BSD 3-Clause License
  */
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -13,6 +14,7 @@
 #include "potsynth_internal.h"
 
 static int auto_method(const size_t lmax, const size_t nfunc, const potsynth_parameters * params);
+static int tol_status(const potsynth_workspace * w, double * claim);
 
 /*
 potsynth_default_parameters()
@@ -550,37 +552,47 @@ potsynth_alloc_setp(const size_t lmin, const size_t lmax, const size_t mmax,
     {
       status = potsynth_fast_init(w);
 
-      /* check the chosen window against the direct sum at points where its error is
-       * likely to be largest (potsynth_fast_check()); widen it while the error
-       * exceeds eps (automatic width only) */
+      /* check the set-up against the direct sum at points where the error of the window
+       * is likely to be largest (potsynth_fast_check(); automatic width only). The check
+       * reports: the width is the one of the rule before set-up, and the grid is not
+       * built again */
       if (status == POTSYNTH_SUCCESS && w->params.w <= 0)
         {
-          double prev = HUGE_VAL;
-          int iter;
-          for (iter = 0; ; ++iter)
+          const double ratio = potsynth_fast_check(w);
+
+          if (ratio < 0.0)
             {
-              const double ratio = potsynth_fast_check(w);
-              if (ratio < 0.0)
-                {
-                  status = (int) -ratio;
-                  potsynth_error("the window check after set-up failed (out of memory, or the radial "
-                                 "functions of the caller failed)", __FILE__, __LINE__, status);
-                  break;
-                }
-              w->check_err = ratio;
-              /* stop at eps, at the widest window, after 4 widenings, or when a widening did
-               * not halve the error: a window error falls much faster than that per node,
-               * so the rest is radial error or rounding, which a wider window cannot remove */
-              if (ratio <= w->params.eps || w->w >= POTSYNTH_WMAX || iter == 4 || ratio > 0.5 * prev)
-                break;
-              prev = ratio;
-              potsynth_aligned_free(w->grid);
-              w->grid = NULL;
-              w->params.w = w->w + 1;
-              status = potsynth_fast_init(w);
-              w->params.w = 0;
-              if (status)
-                break;
+              status = (int) -ratio;
+              potsynth_error("the check after set-up failed (out of memory, or the radial "
+                             "functions of the caller failed)", __FILE__, __LINE__, status);
+            }
+          else
+            w->check_err = ratio;
+        }
+
+      /* a tolerance that was not reached is reported once; the set-up succeeds, and
+       * potsynth_get_info() returns the flags and the accuracy that it supports */
+      if (status == POTSYNTH_SUCCESS)
+        {
+          double claim;
+          const int flags = tol_status(w, &claim);
+
+          if (flags)
+            {
+              const double err = w->radial_workspace_p->err;
+              char msg[320];
+              int n;
+
+              n = snprintf(msg, sizeof(msg), "requested accuracy not reached (eps = %.3g):", w->params.eps);
+              if (flags & POTSYNTH_TOL_RADIAL)
+                n += snprintf(msg + n, sizeof(msg) - (size_t) n, " bound of the radial error %.3g above its "
+                              "tolerance %.3g;", err, potsynth_radial_tol(&(w->params)));
+              if (flags & POTSYNTH_TOL_CHECK)
+                n += snprintf(msg + n, sizeof(msg) - (size_t) n, " error of the check after set-up %.3g "
+                              "above eps;", w->check_err);
+              snprintf(msg + n, sizeof(msg) - (size_t) n, " the set-up supports eps = %.3g "
+                       "(eps_claim of potsynth_get_info())", claim);
+              potsynth_error(msg, __FILE__, __LINE__, POTSYNTH_ETOL);
             }
         }
     }
@@ -836,11 +848,54 @@ potsynth_get_info(potsynth_info * info, const potsynth_workspace * w)
       info->grid_bytes = w->nrows * w->ncols * w->nlayp * sizeof(double);
       info->err_radial = w->radial_workspace_p->err;
       info->err_check = w->check_err;
+      info->tol_status = tol_status(w, &(info->eps_claim));
     }
 
   info->ncomp = w->ncomp;
 
   return POTSYNTH_SUCCESS;
+}
+
+/*
+tol_status()
+  The tolerances a set-up of the fast method did not reach, and the accuracy it
+supports
+
+Inputs: w     - workspace (fast method)
+        claim - (output) smallest eps the set-up supports: the largest of eps,
+                twice the bound of the radial error (the radial step has half of
+                eps) and the error of the check after set-up, of those that are
+                known; -1 if neither is known (a model read from a file, or radial
+                functions of the caller with a given window width)
+
+Return: 0, or the sum of POTSYNTH_TOL_RADIAL (the bound of the radial error is
+above the tolerance of the radial step) and POTSYNTH_TOL_CHECK (the error of
+the check after set-up is above eps)
+*/
+
+static int
+tol_status(const potsynth_workspace * w, double * claim)
+{
+  const double err = w->radial_workspace_p->err, chk = w->check_err, eps = w->params.eps;
+  int flags = 0;
+
+  *claim = (err >= 0.0 || chk >= 0.0) ? eps : -1.0;
+
+  if (err >= 0.0)
+    {
+      if (err > potsynth_radial_tol(&(w->params)))
+        flags |= POTSYNTH_TOL_RADIAL;
+      *claim = fmax(*claim, 2.0 * err);
+    }
+
+  if (chk >= 0.0)
+    {
+      if (chk > eps)
+        flags |= POTSYNTH_TOL_CHECK;
+      *claim = fmax(*claim, chk);
+    }
+
+  return flags;
 }
 
 /*

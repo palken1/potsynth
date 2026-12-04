@@ -126,16 +126,21 @@ potsynth_strerror(const int potsynth_errno)
       case POTSYNTH_EUNSUP:
         return "unsupported option";
 
+      case POTSYNTH_ETOL:
+        return "requested accuracy not reached";
+
       default:
         return "unknown error";
     }
 }
 
-/* print the error to stderr (does not abort) */
+/* print the error to stderr (does not abort). POTSYNTH_ETOL comes from a set-up that
+   succeeded: a warning */
 static void
 default_handler(const char * reason, const char * file, int line, int potsynth_errno)
 {
-  fprintf(stderr, "potsynth: %s:%d: ERROR: %s (%s)\n", file, line, reason,
+  fprintf(stderr, "potsynth: %s:%d: %s: %s (%s)\n", file, line,
+          (potsynth_errno == POTSYNTH_ETOL) ? "WARNING" : "ERROR", reason,
           potsynth_strerror(potsynth_errno));
 }
 

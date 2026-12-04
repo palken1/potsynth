@@ -62,6 +62,12 @@ extern "C" {
 #define POTSYNTH_ENOMEM              2 /* memory allocation failed */
 #define POTSYNTH_EDOM                3 /* evaluation point outside valid domain */
 #define POTSYNTH_EUNSUP              4 /* unsupported option (e.g. lmax too large) */
+#define POTSYNTH_ETOL                5 /* requested accuracy not reached: reported once by a set-up
+                                          that succeeds (tol_status, eps_claim of potsynth_info) */
+
+/* tolerances a set-up did not reach (tol_status of potsynth_info) */
+#define POTSYNTH_TOL_RADIAL          1 /* err_radial is above the tolerance of the radial step */
+#define POTSYNTH_TOL_CHECK           2 /* err_check is above eps */
 
 /* operators in theta */
 #define POTSYNTH_THETA_P             0 /* Pbar_l^m(cos theta) */
@@ -190,13 +196,23 @@ typedef struct
   size_t grid_bytes;    /* memory used by the grid */
   size_t ncomp;         /* number of irreducible components (eps is relative to each) */
   double err_radial;    /* bound of the error of the radial basis over the shell, relative to
-                           the size of each component (at most rank_tol where it is reachable);
-                           -1 if not known (radial functions of the caller, model read from a file) */
-  double err_check;     /* largest error of the window check after set-up, against the direct
-                           sum, relative to the size of each component (at most eps when the
-                           check passed); -1 if there was no check (window width given, or a
-                           model read from a file) */
-  double reserved[8];   /* zero; room for later fields */
+                           the size of each component: at most the tolerance of the radial
+                           step (rank_tol, by default eps / 2) unless POTSYNTH_TOL_RADIAL is
+                           set; -1 if not known (radial functions of the caller, model read
+                           from a file) */
+  double err_check;     /* largest error of the check after set-up, against the direct sum,
+                           relative to the size of each component: at most eps unless
+                           POTSYNTH_TOL_CHECK is set; -1 if there was no check (window width
+                           given, or a model read from a file) */
+  double eps_claim;     /* smallest eps the set-up supports: the largest of eps, 2 err_radial
+                           and err_check (of those that are known). Equal to eps when
+                           tol_status is 0 and rank_tol is not above eps / 2; -1 if neither
+                           error is known */
+  int tol_status;       /* 0, or the sum of the POTSYNTH_TOL_xxx of the tolerances that were not
+                           reached. The set-up then succeeded and reported POTSYNTH_ETOL once
+                           through the error handler */
+  int reserved_i;       /* zero */
+  double reserved[6];   /* zero; room for later fields */
 } potsynth_info;
 
 /*

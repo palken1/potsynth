@@ -142,18 +142,23 @@ the size of each degree in the field (see :ref:`radial-weights`), form the matri
 
 where :math:`c_j` are the Lobatto weights: 1/2 at the end points and 1 otherwise.
 
-:math:`K` is doubled until the Chebyshev series of all functions are resolved, then
-reduced to the smallest degree whose truncation tail stays below tolerance. Both tests
-weight the tail of degree :math:`l` by :math:`\sqrt{2l+1}` (the factor that bounds its
-maximum over the sphere, see :ref:`radial-weights`) and compare the sum with half of
-:math:`\tau_r` times the largest root mean square of all functions together at a node.
-The doubling also stops when it no longer cuts the tail by 4 times: the tail is then
-rounding, and the previous :math:`K` is kept.
+:math:`K` depends on the functions and the shell, not on the tolerance. The Chebyshev
+coefficients of :math:`(u/u_1)^n` are positive and follow from those of
+:math:`(u/u_1)^{n-1}` by a three-term recurrence, so their sum beyond degree :math:`K`,
+which is half a bound of the interpolation error, is computed without cancellation.
+:math:`K` is the smallest degree at which that sum, added over the degrees with the
+factors :math:`\sqrt{2l+1}\,W_{q,l}` of the bound of the rank (see :ref:`radial-weights`),
+is below half a unit in the last place of the same sum of the functions themselves, for
+every irreducible component: finer sampling cannot be told from the rounding of a double.
 
-A one-sided Jacobi SVD, :math:`X = U S W^T`, gives singular values accurate to the
-level of rounding, which the machine-precision mode needs. The rank :math:`\rho` is the
-smallest number of singular vectors for which a bound on the maximum error of each
-irreducible component on its own, measured between the nodes too, is within
+The samples are formed, and the SVD :math:`X = U S W^T` computed (Householder QR, then
+one-sided Jacobi on the triangular factor), in double-double arithmetic, about 31
+digits, and the basis and its coefficients are rounded to double once. Functions with the
+same exponent :math:`l + p` are multiples of one function and enter as one row. The
+truncation error of every rank is then known far below the rounding of a double, and
+the rounding of the stored numbers is bounded apart from it. The rank :math:`\rho` is
+the smallest number of singular vectors for which a bound on the maximum error of each
+irreducible component on its own, between the nodes too, is within
 :math:`\tau_r = \varepsilon/2` (by default; see :ref:`radial-weights`). Then:
 
 .. math::
@@ -167,11 +172,12 @@ product. Each :math:`b_i` is stored as a Chebyshev series in
 point costs about :math:`\rho K` operations.
 
 For a satellite shell (250--800 km), :math:`\rho = 10` gives :math:`10^{-6}` for the
-magnetic field of LCS-1 and :math:`\rho = 15` gives :math:`10^{-13}`; the acceleration of
-EGM2008 to degree 2190 needs 9--13 for :math:`10^{-6}` to :math:`10^{-10}` on the same
-shell, and 32 on 0--2000 km at :math:`10^{-10}`. Thicker shells need more radial functions:
-:math:`r \in [a, 2a]` needs :math:`\rho = 27` at :math:`10^{-14}` for LCS-1. When
-:math:`r_{\min} = r_{\max}` a single constant function is used.
+magnetic field of LCS-1 and :math:`\rho = 16` gives :math:`10^{-13}`; the acceleration of
+EGM2008 to degree 2190 needs 8--13 for :math:`10^{-6}` to :math:`10^{-10}` on the same
+shell, and 31 on 0--2000 km at :math:`10^{-10}`. Thicker shells need more radial functions:
+:math:`r \in [a, 2a]` takes :math:`\rho = 29` at :math:`10^{-14}` for LCS-1, where the
+bound stops at :math:`7\times10^{-14}`. When :math:`r_{\min} = r_{\max}` a single constant
+function is used.
 
 .. _radial-weights:
 
@@ -329,30 +335,65 @@ therefore bounds the maximum of the radial error of :math:`q` over the sphere at
 :math:`u`, in any coordinate system, and the right side is its largest root mean square in
 the shell, which is at most its largest magnitude.
 
-The bound is evaluated for every rank at once, with the basis as stored (Chebyshev
-series, double precision) at :math:`8 n_{\rm cheb} + 1` Chebyshev points of the shell, so it
-includes the error between the SVD nodes, where the residual peaks (mostly next to the
-ends of the shell), and the rounding of the expansion. Accumulating the partial sums rank
-by rank, all ranks cost about as much as one, :math:`O(L K^2)` per irreducible component.
-:math:`\rho` is the smallest rank within :math:`\tau_r`. On too few nodes the basis
-interpolates rather than compresses, and the smallest such rank may need more of them,
-so :math:`K` is then raised by about a quarter and the bounds measured again, while that
-lowers the rank. Doubling :math:`K` instead overshoots: near the rounding floor more nodes
-add rounding, and the smallest rank comes from the smallest :math:`K` that reaches it.
+The bound of rank :math:`r`, relative to the right side above without :math:`\tau_r` and
+taken as the largest over the irreducible components, is the sum of three parts,
+:math:`a_r = T_r + I + R_r`:
 
-When no rank reaches :math:`\tau_r`, the tolerance is below the rounding floor of the
-bound. The bound is a sum of absolute errors over all degrees, so its floor can lie well
-above :math:`\epsilon_{\rm mach}` and depends on the model and the shell: for EGM2008 at
-degree 2190 about :math:`5\times10^{-14}` for :math:`g` and :math:`T` on the GOCE shell,
-:math:`1\times10^{-12}` for :math:`g` from the surface to 1000 km, about
-:math:`10^{-10}` for :math:`g` and :math:`T` from the surface to 50 km or more, and
-:math:`2\times10^{-10}` on a shell reaching 21 km below :math:`r = a`. (The errors of the
-field itself are much smaller: the bound adds the errors of all degrees in absolute
-value.) The basis is then taken at the knee of :math:`B_\rho`: truncation errors fall by
-more than 4 times per rank and rounding does not, so the knee is the smallest rank within
-4 times the smallest bound, followed by up to 4 more ranks where they halve the bound.
-The passes stop when one does not halve the smallest bound, and ``err_radial`` reports
-the bound of the basis returned.
+- :math:`T_r`, the truncation. The full basis of :math:`K+1` functions reproduces
+  :math:`u^{l+p}` up to the interpolation error, so the error of the first :math:`r`
+  functions is the sum of the omitted terms,
+  :math:`e_{p,l}(u) = \sum_{i > r} \beta_{i,l}\, b_i(u)`, and it is computed as that sum.
+  No difference of nearly equal numbers is formed, so :math:`T_r` has no rounding floor.
+  It is the largest value over :math:`8(K+1)+1` Chebyshev points of the shell, so it
+  includes the error between the SVD nodes, where the residual peaks (mostly next to the
+  ends of the shell).
+- :math:`I`, the interpolation error at degree :math:`K` (step 1), the same for all ranks.
+- :math:`R_r = 2^{-52} \sum_l \sqrt{2l+1}\, W_{q,l} \sum_{i \le r} |\beta_{i,l}|\, A_i`,
+  with :math:`A_i` the sum of the absolute Chebyshev coefficients of :math:`b_i`. It
+  bounds what the rounding to double of the stored coefficients, and of their sums at
+  evaluation, can change, and grows slowly with the rank.
+
+Accumulating the sums rank by rank, all ranks cost about as much as one,
+:math:`O(L K^2)` per irreducible component. :math:`\rho` is the smallest rank with
+:math:`a_\rho \le \tau_r`. Because :math:`a_r` does not depend on the tolerance,
+:math:`\rho` cannot fall when the tolerance is tightened; because no part of :math:`a_r`
+is a rounding residue, the choice does not depend on the compiler, the optimization level
+or the last digit of the input.
+
+:math:`a_r` cannot go below :math:`I + R_r`, the floor of the bound, so a rank is added
+only while :math:`T_r > 0.1\,(I + R_r)`. If the first rank at which that fails is still
+above :math:`\tau_r`, the tolerance is below the floor. That rank is then taken, with a
+bound within 10% of the floor; ``err_radial`` reports it, above :math:`\tau_r`, and the
+set-up reports that the tolerance was not reached (:c:macro:`POTSYNTH_ETOL`, and
+``tol_status`` and ``eps_claim`` in :c:struct:`potsynth_info`). The floor depends on the
+model and the shell: for EGM2008 at degree 2190 it is :math:`3\times10^{-15}` for
+:math:`g` and :math:`T` on the GOCE shell, :math:`1\times10^{-14}` for :math:`g` from the
+surface to 1000 km, :math:`7\times10^{-13}` to :math:`1\times10^{-12}` for :math:`g` and
+:math:`T` from the surface to 100 km or more, and :math:`5\times10^{-13}` on a shell
+reaching 21 km below :math:`r = a`. (The bound adds the errors of all degrees in absolute
+value; the error of the field is smaller.)
+
+Trailing Chebyshev terms of the :math:`\rho` functions are then dropped while the bound
+allows. Dropping the terms from :math:`n` on raises the bound by at most
+:math:`G\,q(n)`, with :math:`G = R_\rho / 2^{-52}` and :math:`q(n)` the largest of the
+relative tails :math:`\sum_{k \ge n} |c_{ik}| / A_i` of the series, which has to fit in
+:math:`\tau_r - a_\rho` (at the floor, in the same margin of 10%). ``err_radial`` is
+:math:`a_\rho + G\,q(n_{\rm cheb})`.
+
+Until this rule, the SVD was computed in double and the bound evaluated from the stored
+basis, as the sum over the degrees of :math:`|u^{l+p} - \sum_i \beta_{i,l} b_i(u)|`.
+That bound had a rounding floor of its own, well above :math:`\epsilon_{\rm mach}`: for
+EGM2008 at degree 2190 from :math:`5\times10^{-14}` (:math:`g` and :math:`T` on the GOCE
+shell) to :math:`2\times10^{-10}` (a shell reaching 21 km below :math:`r = a`). :math:`K`
+was chosen from the tolerance and raised by a quarter in passes while that lowered the
+rank, and below the floor the basis was taken at a knee of the bound. Those choices
+compared rounding residues with thresholds, so the rank could fall when the tolerance
+was tightened (in 10 of 46 cases of model and shell, LCS-1 and EGM2008 on 12 shells, over
+:math:`\varepsilon = 10^{-3}` to :math:`10^{-14}`) and could differ between machines. On
+the 552 set-ups of those cases, the present rule gives the same rank in 404
+of the 414 where the earlier one met :math:`\tau_r`, and a smaller one in the other 10;
+in the 138 where the earlier one was at its floor, the rank is larger in 120 (by up to
+10 on thick shells at :math:`10^{-14}`), and 67 set-ups are at the present floor.
 
 An earlier version bounded the root mean square in place of the maximum, with
 :math:`\tau_r = 0.1\varepsilon`, and compared summed (not root-sum-square) Chebyshev
@@ -377,8 +418,9 @@ MF7; 246 shells from 25 km below :math:`r = a` to 3450 km above it;
 the GOCE shell at :math:`\varepsilon = 10^{-10}`: :math:`3\tau_r`), and up to 250 times
 above the floor at tight tolerances: its Chebyshev degree was too small for the rank, a
 plateau of one rank ended the refinement, and the stall test and floor estimate accepted
-early. The rule above leaves 17 of those cases above :math:`\tau_r`, all with
-:math:`\tau_r` within 3 times the floor, and takes less time.
+early. The rule that followed it (the SVD in double with :math:`K` raised in passes,
+described above) left 17 of those cases above :math:`\tau_r`, all with :math:`\tau_r`
+within 3 times the floor of its bound, and took less time.
 
 **Curl and divergence.** The approximation replaces :math:`u^{l+2}` in the radial
 and horizontal parts by the same function :math:`a_l(u) \approx u^{l+2}`. The result is
@@ -560,7 +602,10 @@ For a point :math:`(r,\theta,\phi)`:
 1. **Window weights.** With :math:`\ell_1 = \lceil \theta/h_1 - w/2 \rceil` and
    :math:`\ell_2 = \lceil \phi/h_2 - w/2 \rceil`, compute the :math:`2w` weights
    :math:`\phi(\theta - (\ell_1+a)h_1)` and :math:`\phi(\phi - (\ell_2+b)h_2)`. The
-   indices are clamped to the stored grid, so no input can read out of bounds.
+   indices are clamped to the stored grid, so no input can read out of bounds. The
+   position in the cell, :math:`\theta/h_1 - \ell_1`, is formed with :math:`1/h_1` as the
+   sum of two doubles and the subtraction inside a fused multiply-add, so the last digits
+   of the angle are not lost when it is multiplied by the grid size.
 2. **Window sum, all functionals at once:**
 
    .. math::
@@ -574,7 +619,11 @@ For a point :math:`(r,\theta,\phi)`:
    functionals (many fields on one grid) is summed node after node instead: the functionals
    of a node are then read from start to end, which is what limits the speed when they
    no longer fit in the cache.
-3. **Radial values** :math:`b_i(a/r)`, from their Chebyshev series.
+3. **Radial values** :math:`b_i(a/r)`, from their Chebyshev series in
+   :math:`t = (a - u_c r)/(u_d r)`, with the numerator in a fused multiply-add. Forming
+   :math:`a/r` first would round it, and a function of degree :math:`l` multiplies that
+   rounding by :math:`l`; the bound of the radial error assumes the point is where the
+   caller put it.
 4. **Combination:** :math:`f_c = \sum_i b_i\, s_{c,i}`.
 
 With radial functions of the caller (:ref:`radial-functions`), step 3 comes first: the
@@ -905,9 +954,15 @@ therefore checked against the direct sum, at the points where its error is likel
 largest: for each functional, the 16 grid nodes with the largest five-point Laplacian at the
 bottom of the shell, and around each the four cell midpoints (where the error of a
 band-edge mode peaks), at the bottom, middle and top of the shell, plus 256 points
-uniform in the shell for the sizes of the irreducible components. If any irreducible component's error there
-exceeds :math:`\varepsilon`, :math:`w` is raised by one and the grid rebuilt; the radial
-basis does not depend on :math:`w` and is kept.
+uniform in the shell for the sizes of the irreducible components. The largest error found,
+relative to the size of each component, is ``err_check``. The check reports and does not
+change the width: if ``err_check`` exceeds :math:`\varepsilon` the set-up succeeds,
+reports :c:macro:`POTSYNTH_ETOL` once through the error handler, and sets
+``tol_status`` and ``eps_claim`` in :c:struct:`potsynth_info`. (An earlier version then
+raised :math:`w` by one and rebuilt the grid, up to four times. For LCS-1 and EGM2008 on
+the Swarm and GOCE shells and the topographic surface, :math:`10^{-3}` to
+:math:`10^{-14}`, that changed the width in 4 of 168 set-ups, from 15 to 16, at
+:math:`10^{-13}` and :math:`10^{-14}`.)
 
 A model with more than 64 irreducible components (many fields on one grid) is checked for the 64
 irreducible components with the largest share of their power in the highest eighth of the degrees,
@@ -916,11 +971,12 @@ its 16 candidate nodes per irreducible component instead of per functional, rank
 weighted root sum of squares of the Laplacians of the component's functionals, and the
 direct sum of each component is computed for its own functionals at its own candidate
 points and the 256 random points only. So every checked component keeps 16 candidates,
-and the cost of the check does not grow with the number of fields. In every
-case tested (LCS-1 and EGM2008, satellite shells and the topographic surface,
-:math:`10^{-3}` to :math:`10^{-13}`), the check found errors of :math:`0.09` to
-:math:`0.89\varepsilon` and never widened the window. It is made only when the width is
-chosen automatically (``w = 0``).
+and the cost of the check does not grow with the number of fields. Against
+quadruple-precision references for LCS-1 and EGM2008 (Swarm and GOCE shells and the
+topographic surface, :math:`10^{-6}` to :math:`10^{-14}`, 30 cases), the largest error
+was at most :math:`0.87\varepsilon` in the 21 cases with nothing reported, and the 7
+cases above :math:`\varepsilon` were among the 9 reported. The check is made only when
+the width is chosen automatically (``w = 0``).
 
 The measurements below are against 19-digit reference values,
 taking the worst case over :math:`L = 13` and :math:`L = 185` and over a satellite shell

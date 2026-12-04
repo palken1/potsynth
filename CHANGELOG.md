@@ -32,21 +32,34 @@ First public release.
   EGM2008) is resolved as well as they are.
 - The radial step bounds the maximum of each irreducible component's error over the sphere, not its
   root mean square: by the addition theorem a degree-l part is at most sqrt(2l+1) times
-  its rms anywhere. The rank is the smallest whose bound, measured for every rank at once
-  on a fine set of radii (between the radial nodes too), is within eps/2 (default
-  `rank_tol`, was 0.1 eps); the Chebyshev degree is raised by about a quarter while that
-  lowers the rank. Below the rounding floor of the bound the basis is taken at the knee
-  of the bound, and `err_radial` reports it. This fixes errors of up to 50 eps for EGM2008
-  on Earth's topographic surface (shells reaching inside r = a); satellite shells need
-  one or two more radial functions.
+  its rms anywhere. The rank is the smallest whose bound, on a fine set of radii (between
+  the radial nodes too), is within eps/2 (default `rank_tol`, was 0.1 eps). This fixes
+  errors of up to 50 eps for EGM2008 on Earth's topographic surface (shells reaching
+  inside r = a); satellite shells need one or two more radial functions.
+- The radial basis is computed in double-double arithmetic (portable C99,
+  `src/potsynth_dd.h`) and rounded to double once. The number of radial nodes depends on
+  the model and the shell, not on eps, and the bound of a rank is the sum of its
+  truncation (summed from the omitted terms, so without a rounding floor), the
+  interpolation error and the rounding of the stored numbers. The rank therefore cannot
+  fall when eps is tightened, and does not depend on the compiler, the optimization level
+  or the last digit of the input. (With the basis computed in double and the number of
+  nodes chosen from eps, the rank fell with a tighter eps in 10 of 46 cases of model and
+  shell, and differed between two machines in one of 168 set-ups.) The floor of the bound
+  is lower: for EGM2008 on a shell reaching inside r = a, 5e-13 in place of 5e-10. Where
+  eps/2 is below the floor, the rank stops at the floor and `err_radial` reports the
+  bound.
+- The evaluation forms (a - u_c r) / (u_d r) and the position of a point in its grid cell
+  with fused multiply-adds, so that a/r and the angles are not rounded before the node is
+  subtracted. The bound of the radial error assumes this; with the rounding, the error
+  exceeded the bound at the floor.
 - Window width chosen per irreducible component and shell: the table measured for the magnetic field
   is a lower bound, and the width is raised where an irreducible component has its power near the band
   edge (where the window's aliasing error is largest; e.g. the horizontal gravity
   gradients) or the shell reaches inside r = a (u > 1), so that every irreducible component meets
   `eps`. Requests like the magnetic field at satellite altitude keep the table's width.
   After the set-up, an automatically chosen width is checked against the direct sum at
-  the points where its error is likely to be largest, and widened if any irreducible component
-  exceeds `eps`.
+  the points where its error is likely to be largest. The check reports its error
+  (`err_check`) and does not change the width.
 - Read-only model workspace shared between threads; evaluation does not allocate memory.
   OpenMP parallelism (optional).
 - Models with several coefficient sets (`potsynth_alloc_sets`): an output is a sum of
@@ -70,6 +83,12 @@ First public release.
 - `err_radial` and `err_check` in `potsynth_info`: the error bound of the radial basis
   and the largest error of the window check after set-up, so that a tolerance below
   the rounding floor (or a non-default `sigma`) no longer passes unnoticed.
+- A set-up that does not reach a tolerance (the floor of the radial bound, or a check
+  above `eps`) succeeds and says so: `POTSYNTH_ETOL` is reported once through the error
+  handler (a warning with the default handler), and `potsynth_info` has `tol_status`
+  (`POTSYNTH_TOL_RADIAL`, `POTSYNTH_TOL_CHECK`) and `eps_claim`, the smallest eps the
+  set-up supports. The two fields take the place of reserved space; the size of
+  `potsynth_info` is unchanged.
 - In a model with several coefficient sets, the parts of a functional with the same
   operator are combined before their power is taken, so that sets that nearly cancel
   (e.g. the difference of two epochs) get the radial basis and window of their sum, not
@@ -84,11 +103,9 @@ First public release.
   `extern/pocketfft_cpp`, called from one C++ file) instead of the C pocketfft: the many
   transforms of an order or a grid row are done in one call, vectorized across them, and
   the phi pass transforms each row in place. Building needs a C++11 compiler too.
-- Robustness after a code review: the radial step returns the best basis of its
-  refinement passes and never returns without one (after 8 passes it could); out-of-memory in the radial
-  check and the window check is an error instead of a pass; the range check of the
-  caller's radial functions cannot overflow; the window is no longer widened again when
-  a widening did not halve the error; `potsynth_vsh_nout` returns 0 for invalid flags;
+- Robustness after a code review: out-of-memory in the radial step and the window check
+  is an error instead of a pass; the range check of the
+  caller's radial functions cannot overflow; `potsynth_vsh_nout` returns 0 for invalid flags;
   `potsynth_read` accepts NULL for a model without radial dependence (a VSH model on one
   sphere; the model file records this); pkg-config names libc++ only for Apple's clang.
 - The radial step computes each power u^(l+p) once per degree instead of once per radial
