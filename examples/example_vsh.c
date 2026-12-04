@@ -25,6 +25,10 @@
 #include <potsynth.h>
 #include <potsynth_vsh.h>
 
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+
 typedef struct
 {
   size_t n;             /* number of radial nodes */
