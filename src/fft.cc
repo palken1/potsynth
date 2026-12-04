@@ -8,6 +8,11 @@
  * Copyright (C) 2026 Patrick Alken and Johnathan Burchill, BSD 3-Clause License
  */
 
+/* CMakeLists.txt defines restrict=__restrict for MSVC's C, and the Visual Studio generator
+   gives the C++ sources of the target the same definitions. C++ has no restrict, and the
+   macro turns __declspec(restrict) in the Windows SDK's headers into an error (C2485). */
+#undef restrict
+
 #include <complex>
 #include <cstddef>
 #include <new>
