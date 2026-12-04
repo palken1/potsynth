@@ -6,15 +6,34 @@
  * The radial factors u^(l+rpow), u = a/r, l = lmin..lmax, are sampled at K+1
  * Chebyshev-Lobatto points of [u0, u1], weighted by the size of their
  * contribution to the field, and compressed with an SVD into rho functions
- * b_i(u), stored as Chebyshev series (the rank rho is the smallest whose pointwise
- * error bound, measured between the nodes too, is within the tolerance):
+ * b_i(u), stored as Chebyshev series:
  *
  * u^(l+rpow_c) ~ \sum_{i=0}^{rho-1} beta_{c,i,l} b_i(u)
  *
- * The coefficients beta follow from the discrete (Chebyshev-weighted)
- * projection. The SVD is a one-sided Jacobi method, which computes small
- * singular values to high relative accuracy (needed for machine precision
- * operation).
+ * The set-up is done in double-double arithmetic (potsynth_dd.h) and its results
+ * are rounded to double once. The truncation error of every rank is then known
+ * far below the rounding of a double, and the rounding of the stored numbers is
+ * bounded apart from it:
+ *
+ * 1. The degree K depends on the functions and the shell, not on the tolerance.
+ *    The Chebyshev coefficients of (u/u1)^n follow from a three-term recurrence
+ *    with positive terms, and K is the smallest degree at which the bound of the
+ *    interpolation error of every functional is below half a unit in the last
+ *    place of the bound of its samples (radial_degree()).
+ * 2. Functions with the same exponent n = l + rpow are multiples of one function
+ *    and are merged into one row (weight: root sum of squares), which leaves the
+ *    singular vectors as they are.
+ * 3. Householder QR of the N x (K+1) matrix of weighted samples and one-sided
+ *    Jacobi on its triangular factor, in double-double (radial_basis()).
+ * 4. For every rank r the bound of the paper, largest over the shell and relative
+ *    to the size of each functional, is a_r = T_r + I + R_r: truncation (summed
+ *    from the omitted terms, so without cancellation), interpolation, and the
+ *    rounding of the stored numbers (radial_bounds()). rho is the smallest r with
+ *    a_r <= tol; where no rank reaches tol the rule stops at the floor of a_r and
+ *    the bound stays above tol (radial_select()).
+ *
+ * Since a_r does not depend on the tolerance, rho cannot decrease when the
+ * tolerance does. No step compares a rounding residue with a threshold.
  *
  * Copyright (C) 2026 Patrick Alken and Johnathan Burchill, BSD 3-Clause License
  */
@@ -25,67 +44,46 @@
 #include <float.h>
 
 #include "potsynth_internal.h"
+#include "potsynth_dd.h"
+
+/* a rank is added only while the truncation part of its bound is above this fraction of
+ * the part that does not fall with the rank (interpolation and rounding): the bound at the
+ * floor is then within 10% of that part (radial_select()) */
+#define RADIAL_FLOOR_MARGIN 0.1
 
 /* temporary arrays of the radial set-up */
 typedef struct
 {
-  size_t nfun;          /* number of weighted functions */
-  int * fpow;           /* power of u of each function, length nfun */
-  double * fw;          /* weight of each function, length nfun */
+  size_t nmin, nmax;    /* smallest and largest exponent n = l + rpow */
+  size_t N;             /* number of exponents */
   size_t K;             /* Chebyshev degree */
-  double * A;           /* samples A[f*(K+1) + j] */
-  double * ca;          /* Chebyshev coefficients, same layout as A */
-  double * ct;          /* cos(pi i / K), length 2K */
-  double * uj;          /* nodes u_j, length K+1 */
-  double * sq;          /* sqrt of Lobatto weights, length K+1 */
-  double * X;           /* SVD matrix, column-major nfun-by-(K+1) */
-  double * V;           /* right singular vectors, (K+1)-by-(K+1) */
-  double * sv;          /* singular values, length K+1 */
-  double floor;         /* rounding level of the tail measure of radial_sample() */
+  size_t P;             /* K + 1: number of nodes, and of functions of the full basis */
+  double * ik;          /* interpolation bound of each functional (not yet relative), length nfunc */
+  double * cheb;        /* Chebyshev coefficients cheb[i*P + k] of function i */
+  double * beta;        /* beta[i*N + n - nmin]: coefficient of u^n on function i */
+  double * tb;          /* truncation bound T_r, r = 0..P functions kept */
+  double * rb;          /* rounding bound R_r, r = 0..P */
+  double ikmax;         /* interpolation bound I */
 } radial_state_t;
 
 static void radial_state_free(radial_state_t * state);
-static int radial_state_resize(const size_t K, radial_state_t * state);
-static void cheb_coeffs(const size_t K, const double * f, const double * ct, double * a);
-static double radial_sample(const double uc, const double ud, radial_state_t * state);
-static int radial_build(const size_t lmin, const size_t lmax, const size_t nfunc, const int * rpow,
-                        const double * wn, const double tol, const int maxpow, const size_t kmin,
-                        potsynth_radial_workspace * w, radial_state_t * state);
-static int radial_rank_bounds(const size_t lmin, const size_t lmax, const size_t nfunc, const int * rpow,
-                              const double * wn, const potsynth_radial_workspace * w, double * B);
-
-/* first functional with the radial power of functional c (c itself if none before) */
-static size_t
-radial_first(const size_t c, const int * rpow)
-{
-  size_t c2;
-
-  for (c2 = 0; c2 < c && rpow[c2] != rpow[c]; ++c2)
-    ;
-
-  return c2;
-}
-
-/* 1 if an earlier functional has the radial power of functional c and, when wn is given,
-   the same weights wn[c*L1 + l], l >= lmin: its rows need not be computed again */
-static int
-radial_repeat(const size_t c, const size_t lmin, const size_t L1, const int * rpow, const double * wn)
-{
-  size_t c2;
-
-  for (c2 = 0; c2 < c; ++c2)
-    {
-      if (rpow[c2] == rpow[c] &&
-          (wn == NULL || memcmp(wn + c2 * L1 + lmin, wn + c * L1 + lmin, (L1 - lmin) * sizeof(double)) == 0))
-        return 1;
-    }
-
-  return 0;
-}
+static int radial_repeat(const size_t c, const size_t L1, const int * rpow, const double * wn);
+static int radial_degree(const double uc, const double ud, const double u1, const size_t lmin,
+                         const size_t lmax, const size_t nfunc, const int * rpow, const double * wn,
+                         radial_state_t * state);
+static int radial_basis(const double uc, const double ud, const double u1, const size_t lmin,
+                        const size_t lmax, const size_t nfunc, const int * rpow, const double * wn,
+                        radial_state_t * state);
+static int radial_bounds(const double uc, const double ud, const size_t lmin, const size_t lmax,
+                         const size_t nfunc, const int * rpow, const double * wn, radial_state_t * state);
+static int radial_select(const double tol, const radial_state_t * state, size_t * rho, size_t * ncheb,
+                         double * err);
 
 /*
 potsynth_radial_alloc()
-  Compute the optimal radial basis for a set of functionals
+  Compute the optimal radial basis for a set of functionals: the smallest
+number of functions whose bound of the radial error (radial_bounds()) is within
+tol, and the number of Chebyshev terms that keeps it there (radial_select())
 
 Inputs: u0    - a / rmax
         u1    - a / rmin
@@ -95,13 +93,20 @@ Inputs: u0    - a / rmax
         rpow  - radial power offset of each functional, length nfunc
         wn    - weights wn[c*(lmax+1) + l]: size of the contribution of degree l
                 to functional c (0 = absent)
-        tol   - relative tolerance of the rank truncation
+        tol   - tolerance of the bound of the radial error, relative to the
+                largest rms over a sphere of the shell of each functional
 
-Return: pointer to workspace
+Return: pointer to workspace; its err is the bound of the basis returned
 
 Notes:
 1) If rmin = rmax (to rounding), or all functions are constant, a single
 constant basis function b_0 = 1 is used
+
+2) If no rank reaches tol the basis is returned at the floor of the bound, with
+err above tol: not an error here (potsynth_alloc() reports it, setup.c)
+
+3) rho does not decrease as tol does. tests/test_rule.c checks that, and that
+rho and ncheb are the same for inputs that differ in the last place
 */
 
 potsynth_radial_workspace *
@@ -161,184 +166,51 @@ potsynth_radial_alloc(const double u0, const double u1, const size_t lmin, const
             w->beta[c * L1 + l] = pow(w->uc, (double) l + rpow[c]);
         }
 
+
       return w;
     }
 
-  {
-    /* rank selection: build a basis of full rank (all K+1 singular vectors) on K+1
-     * Chebyshev nodes, measure the pointwise bound B_r of every rank r on a fine set of
-     * radii (radial_rank_bounds, between the nodes too), and take the smallest rank with
-     * B_r <= tol. Then raise K by about a quarter and repeat while that lowers the rank:
-     * too few nodes give a basis that interpolates rather than compresses, and near the
-     * rounding floor more nodes only add rounding, so the smallest rank comes from the
-     * smallest K that reaches it.
-     *
-     * If no rank reaches tol (the bound's rounding floor is above it), the basis is taken
-     * at the knee of B_r: truncation errors fall by more than 4 times per rank and
-     * rounding does not, so the knee is the smallest rank within 4 times the smallest
-     * bound, followed by up to 4 more ranks when they halve the bound. The passes stop
-     * when a pass does not halve the smallest bound. w->err is the bound of the basis
-     * returned, which is above tol only in that case. */
-    const size_t Kmax = (size_t) ((long) lmax + maxpow);
-    size_t kmin = 0, iter, r;
-    double prevmin = HUGE_VAL;
-    /* candidates over the passes: the smallest rank within tol (t), and the floor
-     * candidate (f) */
-    potsynth_radial_workspace tc = { 0 }, fc = { 0 };
-    size_t trho = 0, prev_trho = 0, frho = 0;
-    double terr = 0.0, ferr = 0.0, fmin_ = HUGE_VAL;
+  memset(&state, 0, sizeof(state));
+  state.nmin = (size_t) ((long) lmin + minpow);
+  state.nmax = (size_t) ((long) lmax + maxpow);
+  state.N = state.nmax - state.nmin + 1;
 
-    for (iter = 0; iter < 16; ++iter)
-      {
-        double bmin = HUGE_VAL, * B;
-        size_t Kused, R, rt = 0, rf = 0;
-        int keep_t, keep_f;
-
-        memset(&state, 0, sizeof(radial_state_t));
-        status = radial_build(lmin, lmax, nfunc, rpow, wn, tol, maxpow, kmin, w, &state);
-        Kused = state.K;
-        radial_state_free(&state);
-
-        R = w->rho;
-        B = (status == POTSYNTH_SUCCESS) ? malloc(R * sizeof(double)) : NULL;
-        if (status == POTSYNTH_SUCCESS && (B == NULL || radial_rank_bounds(lmin, lmax, nfunc, rpow, wn, w, B)))
-          status = POTSYNTH_ENOMEM;
-
-        if (status)
-          {
-            free(B);
-            potsynth_aligned_free(tc.basis);
-            potsynth_aligned_free(tc.beta);
-            potsynth_aligned_free(fc.basis);
-            potsynth_aligned_free(fc.beta);
-            potsynth_radial_free(w);
-            if (status == POTSYNTH_ENOMEM)
-              {
-                POTSYNTH_ERROR_NULL ("unable to allocate the radial basis", POTSYNTH_ENOMEM);
-              }
-            return NULL;
-          }
-
-        for (r = 0; r < R; ++r)
-          bmin = fmin(bmin, B[r]);
-        for (r = 0; r < R && !rt; ++r)
-          if (B[r] <= tol)
-            rt = r + 1;
-        {
-          /* knee, then up to 4 more ranks that halve the bound */
-          size_t rk = 0;
-          double m2 = HUGE_VAL;
-          for (r = 0; r < R && !rk; ++r)
-            if (B[r] <= 4.0 * bmin)
-              rk = r + 1;
-          for (r = 0; r < R && r < rk + 4; ++r)
-            m2 = fmin(m2, B[r]);
-          for (r = 0; r < R && !rf; ++r)
-            if (B[r] <= 2.0 * m2)
-              rf = r + 1;
-        }
-
-        keep_t = (rt > 0 && (trho == 0 || rt < trho));
-        keep_f = (frho == 0 || bmin < 0.5 * fmin_ || (rf < frho && B[rf - 1] <= 2.0 * fmin_));
-
-        /* keep the candidates of this pass (each owns a copy of the full basis) */
-        if (keep_t || keep_f)
-          {
-            potsynth_radial_workspace * dst[2];
-            size_t nd = 0, d;
-            if (keep_t)
-              dst[nd++] = &tc;
-            if (keep_f)
-              dst[nd++] = &fc;
-            for (d = 0; d < nd; ++d)
-              {
-                potsynth_aligned_free(dst[d]->basis);
-                potsynth_aligned_free(dst[d]->beta);
-                dst[d]->basis = potsynth_aligned_alloc(R * w->ncheb * sizeof(double));
-                dst[d]->beta = potsynth_aligned_alloc(nfunc * R * L1 * sizeof(double));
-                if (!dst[d]->basis || !dst[d]->beta)
-                  {
-                    status = POTSYNTH_ENOMEM;
-                    break;
-                  }
-                memcpy(dst[d]->basis, w->basis, R * w->ncheb * sizeof(double));
-                memcpy(dst[d]->beta, w->beta, nfunc * R * L1 * sizeof(double));
-                dst[d]->rho = R;
-                dst[d]->ncheb = w->ncheb;
-              }
-            if (keep_t)
-              {
-                trho = rt;
-                terr = B[rt - 1];
-              }
-            if (keep_f)
-              {
-                frho = rf;
-                ferr = B[rf - 1];
-              }
-          }
-        fmin_ = fmin(fmin_, bmin);
-        free(B);
-        potsynth_aligned_free(w->basis);
-        potsynth_aligned_free(w->beta);
-        w->basis = NULL;
-        w->beta = NULL;
-
-        if (status)
-          {
-            potsynth_aligned_free(tc.basis);
-            potsynth_aligned_free(tc.beta);
-            potsynth_aligned_free(fc.basis);
-            potsynth_aligned_free(fc.beta);
-            potsynth_radial_free(w);
-            POTSYNTH_ERROR_NULL ("unable to allocate the radial basis", POTSYNTH_ENOMEM);
-          }
-
-        /* stop: no more nodes to add; a rank within tol that more nodes did not lower;
-         * or no rank within tol and a pass that did not halve the smallest bound */
-        if (Kused >= Kmax)
-          break;
-        if (trho && prev_trho && !(trho < prev_trho))
-          break;
-        if (!trho && iter > 0 && !(bmin < 0.5 * prevmin))
-          break;
-
-        prev_trho = trho;
-        prevmin = fmin(prevmin, bmin);
-        kmin = (Kused + 2 > (5 * Kused + 3) / 4) ? Kused + 2 : (5 * Kused + 3) / 4;
-      }
-
-    /* the chosen rank: its basis functions and coefficients */
+  status = radial_degree(w->uc, w->ud, u1, lmin, lmax, nfunc, rpow, wn, &state);
+  if (status == POTSYNTH_SUCCESS)
+    status = radial_basis(w->uc, w->ud, u1, lmin, lmax, nfunc, rpow, wn, &state);
+  if (status == POTSYNTH_SUCCESS)
+    status = radial_bounds(w->uc, w->ud, lmin, lmax, nfunc, rpow, wn, &state);
+  if (status == POTSYNTH_SUCCESS)
+    status = radial_select(tol, &state, &(w->rho), &(w->ncheb), &(w->err));
+  if (status == POTSYNTH_SUCCESS)
     {
-      potsynth_radial_workspace * cand = trho ? &tc : &fc;
-      const size_t rho = trho ? trho : frho, R0 = cand->rho, nc = cand->ncheb;
+      w->basis = potsynth_aligned_alloc(w->rho * w->ncheb * sizeof(double));
+      w->beta = potsynth_aligned_calloc(nfunc * w->rho * L1 * sizeof(double));
+      if (!w->basis || !w->beta)
+        status = POTSYNTH_ENOMEM;
+    }
+  if (status == POTSYNTH_SUCCESS)
+    {
+      size_t i;
 
-      w->basis = potsynth_aligned_alloc(rho * nc * sizeof(double));
-      w->beta = potsynth_aligned_alloc(nfunc * rho * L1 * sizeof(double));
-      if (w->basis && w->beta)
+      for (i = 0; i < w->rho; ++i)
         {
-          memcpy(w->basis, cand->basis, rho * nc * sizeof(double));
+          memcpy(w->basis + i * w->ncheb, state.cheb + i * state.P, w->ncheb * sizeof(double));
           for (c = 0; c < nfunc; ++c)
             {
-              size_t i;
-              for (i = 0; i < rho; ++i)
-                memcpy(w->beta + (c * rho + i) * L1, cand->beta + (c * R0 + i) * L1, L1 * sizeof(double));
+              for (l = lmin; l <= lmax; ++l)
+                w->beta[(c * w->rho + i) * L1 + l] =
+                  state.beta[i * state.N + (size_t) ((long) l + rpow[c]) - state.nmin];
             }
-          w->rho = rho;
-          w->ncheb = nc;
-          w->err = trho ? terr : ferr;
-        }
-      potsynth_aligned_free(tc.basis);
-      potsynth_aligned_free(tc.beta);
-      potsynth_aligned_free(fc.basis);
-      potsynth_aligned_free(fc.beta);
-      if (!w->basis || !w->beta)
-        {
-          potsynth_radial_free(w);
-          POTSYNTH_ERROR_NULL ("unable to allocate the radial basis", POTSYNTH_ENOMEM);
         }
     }
-  }
+  radial_state_free(&state);
+
+  if (status)
+    {
+      potsynth_radial_free(w);
+      POTSYNTH_ERROR_NULL ("unable to allocate the radial basis", POTSYNTH_ENOMEM);
+    }
 
   return w;
 }
@@ -548,200 +420,208 @@ potsynth_svd_jacobi(const size_t n, const size_t p, double * X, double * V, doub
   return POTSYNTH_SUCCESS;
 }
 
+
 static void
 radial_state_free(radial_state_t * state)
 {
-  if (state->fpow)
-    free(state->fpow);
-
-  if (state->fw)
-    free(state->fw);
-
-  if (state->A)
-    free(state->A);
-
-  if (state->ca)
-    free(state->ca);
-
-  if (state->ct)
-    free(state->ct);
-
-  if (state->uj)
-    free(state->uj);
-
-  if (state->sq)
-    free(state->sq);
-
-  if (state->X)
-    free(state->X);
-
-  if (state->V)
-    free(state->V);
-
-  if (state->sv)
-    free(state->sv);
+  free(state->ik);
+  free(state->cheb);
+  free(state->beta);
+  free(state->tb);
+  free(state->rb);
 }
 
-/* (re)allocate the arrays which depend on the Chebyshev degree K */
+/* 1 if functional c has the radial power and the weights of an earlier functional */
 static int
-radial_state_resize(const size_t K, radial_state_t * state)
+radial_repeat(const size_t c, const size_t L1, const int * rpow, const double * wn)
 {
-  const size_t nfun = state->nfun;
+  size_t c2;
 
-  free(state->A);
-  free(state->ca);
-  free(state->ct);
-  free(state->uj);
-  free(state->sq);
-
-  state->K = K;
-  state->A = malloc(nfun * (K + 1) * sizeof(double));
-  state->ca = malloc(nfun * (K + 1) * sizeof(double));
-  state->ct = malloc(2 * K * sizeof(double));
-  state->uj = malloc((K + 1) * sizeof(double));
-  state->sq = malloc((K + 1) * sizeof(double));
-  if (!state->A || !state->ca || !state->ct || !state->uj || !state->sq)
+  for (c2 = 0; c2 < c; ++c2)
     {
-      POTSYNTH_ERROR ("unable to allocate radial arrays", POTSYNTH_ENOMEM);
+      if (rpow[c2] == rpow[c] && memcmp(wn + c2 * L1, wn + c * L1, L1 * sizeof(double)) == 0)
+        return 1;
     }
+
+  return 0;
+}
+
+/*
+radial_degree()
+  Chebyshev degree K of the set-up, from the functions and the shell
+
+  (u/u1)^n = sum_k a_k^(n) T_k(t), u = uc + ud t, has coefficients a_k^(n) >= 0
+that follow from those of n - 1 by multiplication with (uc + ud t) / u1. The
+interpolant of degree K at the Chebyshev-Lobatto points is then in error by at
+most twice the tail sum_{k>K} a_k^(n), and the interpolation error of
+functional c, summed over the degrees as the bound of the rank is, by
+
+  I_c(K) = 2 sum_l sqrt(2l+1) wn_{c,l} u1^(l+rpow_c) sum_{k>K} a_k^(l+rpow_c)
+
+K is the smallest degree at which I_c(K) / 2 is below half a unit in the last
+place of sum_l sqrt(2l+1) wn_{c,l} u1^(l+rpow_c) for every c: finer sampling
+cannot be told from the rounding of the samples
+
+Inputs: uc, ud - centre and half width of [u0, u1]
+        u1     - a / rmin
+        lmin   - minimum SH degree
+        lmax   - maximum SH degree
+        nfunc  - number of functionals
+        rpow   - radial power offset of each functional
+        wn     - weights wn[c*(lmax+1) + l]
+        state  - (input) nmin, nmax
+                 (output) K, P, ik
+*/
+
+static int
+radial_degree(const double uc, const double ud, const double u1, const size_t lmin,
+              const size_t lmax, const size_t nfunc, const int * rpow, const double * wn,
+              radial_state_t * state)
+{
+  const size_t L1 = lmax + 1, nmax = state->nmax, ld = nmax + 2;
+  const double A = uc / u1, D = ud / u1;
+  /* the sums are scaled by u1^(-nmax) if u1 > 1, so that no term is above 1 */
+  const double scale = (u1 > 1.0) ? pow(u1, (double) nmax) : 1.0;
+  double * S = calloc(nfunc * ld, sizeof(double));     /* S[c*ld + k] = I_c(k) / 2, scaled */
+  double * tot = calloc(nfunc, sizeof(double));
+  double * a = calloc(nmax + 3, sizeof(double));
+  double * b = calloc(nmax + 3, sizeof(double));
+  double * tail = calloc(nmax + 3, sizeof(double));
+  double u1n = 1.0 / scale;
+  size_t kmax = 0, c, k, n, K;
+
+  state->ik = calloc(nfunc, sizeof(double));
+  if (!S || !tot || !a || !b || !tail || !state->ik)
+    {
+      free(S);
+      free(tot);
+      free(a);
+      free(b);
+      free(tail);
+      return POTSYNTH_ENOMEM;
+    }
+
+  a[0] = 1.0;
+  for (n = 0; n <= nmax; ++n)
+    {
+      /* tail[k] = sum of the coefficients of (u/u1)^n beyond k */
+      tail[kmax] = 0.0;
+      for (k = kmax; k > 0; --k)
+        tail[k - 1] = tail[k] + a[k];
+
+      for (c = 0; c < nfunc; ++c)
+        {
+          const long l = (long) n - rpow[c];
+          double om;
+
+          if (l < (long) lmin || l > (long) lmax || radial_repeat(c, L1, rpow, wn))
+            continue;
+
+          om = sqrt(2.0 * (double) l + 1.0) * wn[c * L1 + (size_t) l] * u1n;
+          tot[c] += om;
+          for (k = 0; k < kmax; ++k)
+            S[c * ld + k] += om * tail[k];
+        }
+
+      /* coefficients of (u/u1)^(n+1): multiply by A + D t */
+      b[0] = A * a[0] + 0.5 * D * a[1];
+      b[1] = A * a[1] + D * (a[0] + 0.5 * a[2]);
+      for (k = 2; k <= kmax + 1; ++k)
+        b[k] = A * a[k] + 0.5 * D * (a[k - 1] + a[k + 1]);
+      ++kmax;
+      while (kmax > 0 && b[kmax] < 1.0e-290)
+        b[kmax--] = 0.0;
+      memcpy(a, b, (nmax + 3) * sizeof(double));
+      u1n *= u1;
+    }
+
+  /* a polynomial of degree nmax is interpolated exactly */
+  K = nmax;
+  for (k = nmax; k-- > 1; )
+    {
+      int ok = 1;
+
+      for (c = 0; c < nfunc; ++c)
+        {
+          if (S[c * ld + k] > 0.5 * DBL_EPSILON * tot[c])
+            ok = 0;
+        }
+
+      if (!ok)
+        break;
+      K = k;
+    }
+
+  for (c = 0; c < nfunc; ++c)
+    state->ik[c] = 2.0 * scale * S[c * ld + K];
+  state->K = K;
+  state->P = K + 1;
+
+  free(S);
+  free(tot);
+  free(a);
+  free(b);
+  free(tail);
 
   return POTSYNTH_SUCCESS;
 }
 
 /*
-cheb_coeffs()
-  Chebyshev coefficients a[0..K] of the interpolant through f[j] at the
-Lobatto points t_j = cos(pi j / K), j = 0..K (K >= 1); ct[i] = cos(pi i / K)
-*/
+radial_basis()
+  The full basis of K + 1 functions and its coefficients, computed in
+double-double arithmetic and rounded to double
 
-static void
-cheb_coeffs(const size_t K, const double * f, const double * ct, double * a)
-{
-  size_t j, k;
+  X_{n,j} = g_n s_j u_j^n at the nodes u_j = uc + ud cos(pi j / K), with the
+Lobatto weights s_j^2 (1/2 at the two ends) and g_n the root sum of squares over
+the radial powers p of the largest weight of u^n among the functionals of power
+p. With X = U S V^T, b_i(u_j) = V_{ji} / s_j and beta_{i,n} = sum_j s_j V_{ji} u_j^n,
+which interpolate u^n exactly at the nodes when all K + 1 functions are kept.
+The functions are in order of decreasing singular value, with b_i(u1) >= 0.
 
-  for (k = 0; k <= K; ++k)
-    {
-      double sum = 0.5 * (f[0] + ((k & 1) ? -f[K] : f[K]));
-
-      for (j = 1; j < K; ++j)
-        sum += f[j] * ct[(j * k) % (2 * K)];
-
-      a[k] = (2.0 / K) * sum;
-    }
-
-  a[0] *= 0.5;
-  a[K] *= 0.5;
-}
-
-/*
-radial_sample()
-  Sample all weighted functions at the K+1 Lobatto points and compute their
-Chebyshev coefficients
-
-Inputs: uc    - center of u interval
-        ud    - half width of u interval
-        state - state
-
-Return: tail measure sum_f sqrt(2 l_f + 1) (|a_{K-1}| + |a_K|) relative to
-        max_j (sum_f f(u_j)^2)^(1/2), with l_f the power of function f (the
-        sqrt(2l+1) factor bounds the maximum over the sphere, see
-        radial_rank_bounds())
-*/
-
-static double
-radial_sample(const double uc, const double ud, radial_state_t * state)
-{
-  const size_t K = state->K;
-  double tail = 0.0, scale = 0.0;
-  size_t f, j;
-
-  for (j = 0; j < 2 * K; ++j)
-    state->ct[j] = cos(M_PI * (double) j / (double) K);
-
-  for (j = 0; j <= K; ++j)
-    {
-      state->uj[j] = uc + ud * state->ct[j];
-      state->sq[j] = (j == 0 || j == K) ? sqrt(0.5) : 1.0;
-    }
-
-  for (f = 0; f < state->nfun; ++f)
-    {
-      double * A = state->A + f * (K + 1);
-      double * ca = state->ca + f * (K + 1);
-
-      for (j = 0; j <= K; ++j)
-        A[j] = state->fw[f] * pow(state->uj[j], (double) state->fpow[f]);
-
-      cheb_coeffs(K, A, state->ct, ca);
-      tail += sqrt(2.0 * state->fpow[f] + 1.0) * (fabs(ca[K]) + fabs(ca[K - 1]));
-    }
-
-  for (j = 0; j <= K; ++j)
-    {
-      double s2 = 0.0;
-      for (f = 0; f < state->nfun; ++f)
-        s2 += state->A[f * (K + 1) + j] * state->A[f * (K + 1) + j];
-      scale = fmax(scale, sqrt(s2));
-    }
-
-  /* rounding level of the tail: each Chebyshev coefficient of f is computed with an
-   * absolute error of about DBL_EPSILON max_j |f(u_j)| */
-  {
-    double fl = 0.0;
-    for (f = 0; f < state->nfun; ++f)
-      {
-        double fm = 0.0;
-        for (j = 0; j <= K; ++j)
-          fm = fmax(fm, fabs(state->A[f * (K + 1) + j]));
-        fl += sqrt(2.0 * state->fpow[f] + 1.0) * fm;
-      }
-    state->floor = (scale > 0.0) ? 2.0 * DBL_EPSILON * fl / scale : 0.0;
-  }
-
-  return (scale > 0.0) ? tail / scale : 0.0;
-}
-
-/*
-radial_build()
-  Build the radial basis
-
-Inputs: lmin   - minimum SH degree
+Inputs: uc, ud - centre and half width of [u0, u1]
+        u1     - a / rmin
+        lmin   - minimum SH degree
         lmax   - maximum SH degree
         nfunc  - number of functionals
-        rpow   - radial power offsets, length nfunc
-        wn     - weights, wn[c*(lmax+1) + l]
-        tol    - truncation tolerance (Chebyshev degree and trailing terms)
-        maxpow - largest rpow
-        kmin   - smallest Chebyshev degree K
-        w      - (output) radial workspace: all K+1 singular vectors (rho = K+1);
-                 the caller chooses the rank
-        state  - temporary arrays
+        rpow   - radial power offset of each functional
+        wn     - weights wn[c*(lmax+1) + l]
+        state  - (input) nmin, nmax, N, K, P
+                 (output) cheb, beta
 */
 
 static int
-radial_build(const size_t lmin, const size_t lmax, const size_t nfunc, const int * rpow,
-             const double * wn, const double tol, const int maxpow, const size_t kmin,
-             potsynth_radial_workspace * w, radial_state_t * state)
+radial_basis(const double uc, const double ud, const double u1, const size_t lmin,
+             const size_t lmax, const size_t nfunc, const int * rpow, const double * wn,
+             radial_state_t * state)
 {
-  const size_t L1 = lmax + 1;
-  const size_t Kmax = (size_t) ((long) lmax + maxpow); /* exact polynomial degree */
-  size_t K, Kopt, f, c, i, j, k, l, ncheb, rho, nfun = 0;
-  double bmax = 0.0;
-  int status;
+  const size_t L1 = lmax + 1, N = state->N, K = state->K, P = state->P, nmin = state->nmin;
+  double * g = calloc(N, sizeof(double));
+  double * sv = malloc(P * sizeof(double));
+  dd * tj = malloc(P * sizeof(dd)), * uj = malloc(P * sizeof(dd)), * sq = malloc(P * sizeof(dd));
+  dd * X = malloc(N * P * sizeof(dd)), * R = calloc(P * P, sizeof(dd)), * V = calloc(P * P, sizeof(dd));
+  dd * Vs = malloc(P * P * sizeof(dd)), * pw = malloc(P * sizeof(dd)), * f = malloc(P * sizeof(dd));
+  int status = POTSYNTH_SUCCESS;
+  size_t c, c2, i, j, k, l, n;
 
-  /* weighted functions w * u^(l+rpow): one per (distinct rpow, l), with the
-   * largest weight over the functionals sharing that rpow */
-  state->fpow = malloc(nfunc * L1 * sizeof(int));
-  state->fw = malloc(nfunc * L1 * sizeof(double));
-  if (!state->fpow || !state->fw)
+  state->cheb = malloc(P * P * sizeof(double));
+  state->beta = malloc(P * N * sizeof(double));
+  if (!g || !sv || !tj || !uj || !sq || !X || !R || !V || !Vs || !pw || !f || !state->cheb || !state->beta)
     {
-      POTSYNTH_ERROR ("unable to allocate radial functions", POTSYNTH_ENOMEM);
+      status = POTSYNTH_ENOMEM;
+      goto done;
     }
 
+  /* row weights g_n */
   for (c = 0; c < nfunc; ++c)
     {
-      size_t c2;
-      if (radial_repeat(c, lmin, L1, rpow, NULL))
+      int first = 1;
+
+      for (c2 = 0; c2 < c; ++c2)
+        {
+          if (rpow[c2] == rpow[c])
+            first = 0;
+        }
+      if (!first)
         continue;
 
       for (l = lmin; l <= lmax; ++l)
@@ -753,351 +633,484 @@ radial_build(const size_t lmin, const size_t lmax, const size_t nfunc, const int
               if (rpow[c2] == rpow[c])
                 wmax = fmax(wmax, wn[c2 * L1 + l]);
             }
-
-          if (wmax > 0.0)
-            {
-              state->fpow[nfun] = (int) l + rpow[c];
-              state->fw[nfun] = wmax;
-              ++nfun;
-            }
+          g[(size_t) ((long) l + rpow[c]) - nmin] += wmax * wmax;
         }
     }
 
-  if (nfun == 0)
-    {
-      /* model is identically zero: keep a single (unused) constant function */
-      state->fpow[0] = 0;
-      state->fw[0] = 1.0;
-      nfun = 1;
-    }
-
-  state->nfun = nfun;
-
-  /* Chebyshev degree: double K until the series are resolved to tol/2 */
-  size_t prevK = 0;
-  double prevtail = 0.0;
-
-  K = (Kmax < 8) ? Kmax : 8;
-  if (K < kmin)
-    K = (kmin < Kmax) ? kmin : Kmax;
-  if (K < 1)
-    K = 1;
-
-  while (1)
-    {
-      double tail;
-
-      status = radial_state_resize(K, state);
-      if (status)
-        return status;
-
-      tail = radial_sample(w->uc, w->ud, state);
-      if (tail <= 0.5 * tol || K >= Kmax)
-        break;
-
-      /* rounding: a resolved function's Chebyshev tail falls much faster than 4 times
-       * per doubling; if it did not and the tail is near its rounding level, the tail is
-       * rounding noise: keep the previous K. Far above that level a slow fall only means
-       * the functions are not resolved yet (thick shells at high degree) */
-      if (prevK > 0 && tail > 0.25 * prevtail && tail <= 100.0 * state->floor)
-        {
-          K = prevK;
-          status = radial_state_resize(K, state);
-          if (status)
-            return status;
-          radial_sample(w->uc, w->ud, state);
-          break;
-        }
-
-      prevK = K;
-      prevtail = tail;
-      K = (2 * K < Kmax) ? 2 * K : Kmax;
-    }
-
-  /* smallest K whose truncation tail is below tol/2 */
+  /* g_n u1^n over its largest value: with u_j / u1 in place of u_j no sample is above 1 */
   {
-    double scale = 0.0, tail = 0.0;
+    double lgmax = -HUGE_VAL;
 
-    for (j = 0; j <= K; ++j)
+    for (i = 0; i < N; ++i)
+      {
+        g[i] = sqrt(g[i]);
+        if (g[i] > 0.0)
+          lgmax = fmax(lgmax, log(g[i]) + (double) (nmin + i) * log(u1));
+      }
+    for (i = 0; i < N; ++i)
+      g[i] = (g[i] > 0.0) ? exp(log(g[i]) + (double) (nmin + i) * log(u1) - lgmax) : 0.0;
+  }
+
+  /* nodes and weighted samples X[j*N + i] */
+  for (j = 0; j < P; ++j)
+    {
+      dd vj, p;
+
+      tj[j] = dd_cospi(j, K);
+      uj[j] = dd_add(dd_set(uc), dd_mul_d(tj[j], ud));
+      sq[j] = (j == 0 || j == K) ? dd_sqrt(dd_set(0.5)) : dd_set(1.0);
+      vj = dd_div(uj[j], dd_set(u1));
+      p = dd_mul(dd_powi(vj, nmin), sq[j]);
+      for (i = 0; i < N; ++i)
+        {
+          X[j * N + i] = dd_mul_d(p, g[i]);
+          p = dd_mul(p, vj);
+        }
+    }
+
+  /* Householder QR: R[j*P + k], k <= j (fewer rows than columns: the rows themselves) */
+  if (N < P)
+    {
+      for (j = 0; j < P; ++j)
+        for (i = 0; i < N; ++i)
+          R[j * P + i] = X[j * N + i];
+    }
+  for (k = 0; k < P && N >= P; ++k)
+    {
+      dd * xk = X + k * N, nrm2 = dd_set(0.0), alpha, vtv;
+
+      for (i = k; i < N; ++i)
+        nrm2 = dd_add(nrm2, dd_mul(xk[i], xk[i]));
+      if (!(nrm2.h > 0.0))
+        {
+          /* nothing to reflect: row k of R is row k of X as it is */
+          for (j = k + 1; j < P; ++j)
+            R[j * P + k] = X[j * N + k];
+          continue;
+        }
+
+      alpha = dd_sqrt(nrm2);
+      if (xk[k].h > 0.0)
+        alpha = dd_neg(alpha);
+      vtv = dd_mul_d(dd_sub(nrm2, dd_mul(alpha, xk[k])), 2.0);
+      xk[k] = dd_sub(xk[k], alpha);
+      R[k * P + k] = alpha;
+
+      for (j = k + 1; j < P; ++j)
+        {
+          dd * xj = X + j * N, s = dd_set(0.0), fac;
+
+          for (i = k; i < N; ++i)
+            s = dd_add(s, dd_mul(xk[i], xj[i]));
+          fac = dd_neg(dd_div(dd_mul_d(s, 2.0), vtv));
+          for (i = k; i < N; ++i)
+            xj[i] = dd_add(xj[i], dd_mul(fac, xk[i]));
+          R[j * P + k] = xj[k];
+        }
+    }
+
+  /* one-sided Jacobi on R: R V = U diag(sv) */
+  {
+    double scale2 = 0.0;
+    size_t sweep, p, q;
+
+    for (j = 0; j < P; ++j)
       {
         double s2 = 0.0;
-        for (f = 0; f < nfun; ++f)
-          s2 += state->A[f * (K + 1) + j] * state->A[f * (K + 1) + j];
-        scale = fmax(scale, sqrt(s2));
+
+        V[j * P + j] = dd_set(1.0);
+        for (i = 0; i < P; ++i)
+          s2 += R[j * P + i].h * R[j * P + i].h;
+        scale2 = fmax(scale2, s2);
       }
 
-    Kopt = K;
-    for (k = K; k >= 2; --k)
+    for (sweep = 0; sweep < 100; ++sweep)
       {
-        for (f = 0; f < nfun; ++f)
-          tail += sqrt(2.0 * state->fpow[f] + 1.0) * fabs(state->ca[f * (K + 1) + k]);
+        int rotated = 0;
 
-        if (tail > 0.5 * tol * scale || k <= kmin)
+        for (p = 0; p + 1 < P; ++p)
+          {
+            for (q = p + 1; q < P; ++q)
+              {
+                dd * rp = R + p * P, * rq = R + q * P, * vp = V + p * P, * vq = V + q * P;
+                dd al = dd_set(0.0), be = dd_set(0.0), ga = dd_set(0.0), zeta, t, cs, sn;
+
+                for (i = 0; i < P; ++i)
+                  {
+                    al = dd_add(al, dd_mul(rp[i], rp[i]));
+                    be = dd_add(be, dd_mul(rq[i], rq[i]));
+                    ga = dd_add(ga, dd_mul(rp[i], rq[i]));
+                  }
+
+                /* two columns at the rounding level of the largest one are not rotated
+                 * against each other, and nor are two columns that are orthogonal to the
+                 * rounding of double-double */
+                if ((al.h < 1.0e-60 * scale2 && be.h < 1.0e-60 * scale2) || ga.h == 0.0 ||
+                    fabs(ga.h) <= 1.0e-30 * sqrt(al.h) * sqrt(be.h))
+                  continue;
+
+                rotated = 1;
+                zeta = dd_div(dd_sub(be, al), dd_mul_d(ga, 2.0));
+                t = dd_add((zeta.h < 0.0) ? dd_neg(zeta) : zeta, dd_sqrt(dd_add(dd_set(1.0), dd_mul(zeta, zeta))));
+                t = dd_div(dd_set((zeta.h < 0.0) ? -1.0 : 1.0), t);
+                cs = dd_div(dd_set(1.0), dd_sqrt(dd_add(dd_set(1.0), dd_mul(t, t))));
+                sn = dd_mul(cs, t);
+
+                for (i = 0; i < P; ++i)
+                  {
+                    const dd ra = rp[i], rb = rq[i], va = vp[i], vb = vq[i];
+
+                    rp[i] = dd_sub(dd_mul(cs, ra), dd_mul(sn, rb));
+                    rq[i] = dd_add(dd_mul(sn, ra), dd_mul(cs, rb));
+                    vp[i] = dd_sub(dd_mul(cs, va), dd_mul(sn, vb));
+                    vq[i] = dd_add(dd_mul(sn, va), dd_mul(cs, vb));
+                  }
+              }
+          }
+
+        if (!rotated)
           break;
-
-        Kopt = k - 1;
       }
   }
 
-  if (Kopt < K)
+  /* decreasing singular values, b_i(u1) >= 0 (node 0 is u1) */
+  for (j = 0; j < P; ++j)
     {
-      K = Kopt;
-      status = radial_state_resize(K, state);
-      if (status)
-        return status;
+      dd s2 = dd_set(0.0);
 
-      radial_sample(w->uc, w->ud, state);
+      for (i = 0; i < P; ++i)
+        s2 = dd_add(s2, dd_mul(R[j * P + i], R[j * P + i]));
+      sv[j] = dd_dbl(dd_sqrt(s2));
     }
-
-  /* weighted SVD: column j of X = sqrt(c_j) * samples at node j */
-  state->X = malloc(nfun * (K + 1) * sizeof(double));
-  state->V = malloc((K + 1) * (K + 1) * sizeof(double));
-  state->sv = malloc((K + 1) * sizeof(double));
-  if (!state->X || !state->V || !state->sv)
+  for (j = 0; j < P; ++j)
     {
-      POTSYNTH_ERROR ("unable to allocate SVD arrays", POTSYNTH_ENOMEM);
-    }
+      size_t jm = j;
 
-  for (j = 0; j <= K; ++j)
-    {
-      for (f = 0; f < nfun; ++f)
-        state->X[j * nfun + f] = state->sq[j] * state->A[f * (K + 1) + j];
-    }
-
-  status = potsynth_svd_jacobi(nfun, K + 1, state->X, state->V, state->sv);
-  if (status)
-    return status;
-
-  rho = K + 1; /* all singular vectors: the caller chooses the rank */
-
-  /* basis functions b_i(u_j) = U_ji / sqrt(c_j), U_ji = V[i*(K+1) + j] */
-  w->basis = potsynth_aligned_calloc(rho * (K + 1) * sizeof(double));
-  w->beta = potsynth_aligned_calloc(nfunc * rho * L1 * sizeof(double));
-  if (!w->basis || !w->beta)
-    {
-      POTSYNTH_ERROR ("unable to allocate radial basis", POTSYNTH_ENOMEM);
-    }
-
-  for (i = 0; i < rho; ++i)
-    {
-      double * bval = state->A; /* reuse as scratch, length K+1 */
-
-      for (j = 0; j <= K; ++j)
-        bval[j] = state->V[i * (K + 1) + j] / state->sq[j];
-
-      cheb_coeffs(K, bval, state->ct, w->basis + i * (K + 1));
-
-      for (k = 0; k <= K; ++k)
-        bmax = fmax(bmax, fabs(w->basis[i * (K + 1) + k]));
-    }
-
-  /* drop trailing Chebyshev terms below the tolerance (rounding noise) */
-  ncheb = 1;
-  for (k = 0; k <= K; ++k)
-    {
-      for (i = 0; i < rho; ++i)
+      for (i = j + 1; i < P; ++i)
         {
-          if (fabs(w->basis[i * (K + 1) + k]) > 0.1 * tol * bmax)
-            ncheb = k + 1;
+          if (sv[i] > sv[jm])
+            jm = i;
+        }
+      if (jm != j)
+        {
+          const double s = sv[j];
+
+          sv[j] = sv[jm];
+          sv[jm] = s;
+          for (i = 0; i < P; ++i)
+            {
+              const dd v = V[j * P + i];
+
+              V[j * P + i] = V[jm * P + i];
+              V[jm * P + i] = v;
+            }
+        }
+      if (V[j * P].h < 0.0)
+        {
+          for (i = 0; i < P; ++i)
+            V[j * P + i] = dd_neg(V[j * P + i]);
         }
     }
 
-  if (ncheb < K + 1)
+  /* Chebyshev coefficients of b_i from its values V_ji / s_j at the nodes */
+  for (i = 0; i < P; ++i)
     {
-      for (i = 0; i < rho; ++i)
-        memmove(w->basis + i * ncheb, w->basis + i * (K + 1), ncheb * sizeof(double));
+      for (j = 0; j < P; ++j)
+        {
+          f[j] = dd_div(V[i * P + j], sq[j]);
+          Vs[j * P + i] = dd_mul(V[i * P + j], sq[j]);
+        }
+      for (k = 0; k < P; ++k)
+        {
+          dd sum = dd_mul_d(dd_add(f[0], (k & 1) ? dd_neg(f[K]) : f[K]), 0.5);
+
+          for (j = 1; j < K; ++j)
+            {
+              const size_t mm = (j * k) % (2 * K);
+
+              sum = dd_add(sum, dd_mul(f[j], (mm <= K) ? tj[mm] : tj[2 * K - mm]));
+            }
+          sum = dd_div(dd_mul_d(sum, (k == 0 || k == K) ? 1.0 : 2.0), dd_set((double) K));
+          state->cheb[i * P + k] = dd_dbl(sum);
+        }
     }
 
-  w->rho = rho;
-  w->ncheb = ncheb;
+  /* beta_{i,n} = sum_j s_j V_ji u_j^n */
+  for (j = 0; j < P; ++j)
+    pw[j] = dd_powi(uj[j], nmin);
+  for (n = 0; n < N; ++n)
+    {
+      for (i = 0; i < P; ++i)
+        {
+          dd sum = dd_set(0.0);
 
-  /* the powers are computed once per degree (not once per radial function), and the
-   * rows of a functional with the radial power of an earlier one are copied from it */
-  {
-    double * pw = malloc((K + 1) * sizeof(double)); /* u_j^(l+rpow_c) */
+          for (j = 0; j < P; ++j)
+            sum = dd_add(sum, dd_mul(Vs[j * P + i], pw[j]));
+          state->beta[i * N + n] = dd_dbl(sum);
+        }
+      for (j = 0; j < P; ++j)
+        pw[j] = dd_mul(pw[j], uj[j]);
+    }
 
-    if (pw == NULL)
-      {
-        POTSYNTH_ERROR ("unable to allocate radial powers", POTSYNTH_ENOMEM);
-      }
+done:
+  free(g);
+  free(sv);
+  free(tj);
+  free(uj);
+  free(sq);
+  free(X);
+  free(R);
+  free(V);
+  free(Vs);
+  free(pw);
+  free(f);
 
-    for (c = 0; c < nfunc; ++c)
-      {
-        const size_t c2 = radial_first(c, rpow);
-
-        if (c2 < c)
-          {
-            memcpy(w->beta + c * rho * L1, w->beta + c2 * rho * L1, rho * L1 * sizeof(double));
-            continue;
-          }
-
-        for (l = lmin; l <= lmax; ++l)
-          {
-            for (j = 0; j <= K; ++j)
-              pw[j] = pow(state->uj[j], (double) l + rpow[c]);
-
-            for (i = 0; i < rho; ++i)
-              {
-                double sum = 0.0;
-
-                for (j = 0; j <= K; ++j)
-                  sum += state->V[i * (K + 1) + j] * state->sq[j] * pw[j];
-
-                w->beta[(c * rho + i) * L1 + l] = sum;
-              }
-          }
-      }
-
-    free(pw);
-  }
-
-  return POTSYNTH_SUCCESS;
+  return status;
 }
 
 /*
-radial_rank_bounds()
-  Pointwise bound of the radial error of every rank, relative to the size of each
-component, on a fine set of radii
+radial_bounds()
+  Bound of the radial error of every rank, as the largest over the functionals
+of the bound relative to F_c, the largest rms of functional c over a sphere of
+the shell
 
-Inputs: lmin  - minimum SH degree
-        lmax  - maximum SH degree
-        nfunc - number of functionals
-        rpow  - radial power offsets, length nfunc
-        wn    - weights, wn[c*(lmax+1) + l]
-        w     - radial basis of rank w->rho
-        B     - (output) B[r-1], r = 1..w->rho: largest bound over the components with
-                the first r basis functions
+  T_r = max_u sum_l sqrt(2l+1) wn_{c,l} | sum_{i>=r} beta_{i,l+p} b_i(u) | / F_c
 
-Return: 0, or -1 if memory could not be allocated
+is the truncation with r functions kept (the bound of the paper, with the error
+of degree l written as the sum of the omitted terms: the full basis reproduces
+u^(l+p) up to the interpolation error, so no difference of nearly equal numbers
+is formed and T_r has no rounding floor). The largest is taken over 8 (K+1) + 1
+Chebyshev points of the shell.
 
-Notes:
-1) An irreducible component is a set of functionals with the same radial power and
-weights. By the addition theorem (also for spin-weighted harmonics), a degree-l part
-with rms w_l over the sphere is at most sqrt(2l+1) w_l anywhere on it, so the radial
-error of a component at u is at most
-B(u) = sum_l sqrt(2l+1) w_l |u^(l+p) - sum_{i<r} beta_il b_i(u)|, at every point of the
-sphere and in any coordinate system. B is relative to the size
-F = max_u (sum_l w_l^2 u^(2(l+p)))^(1/2), at most the largest magnitude of the component
-in the shell.
-2) B is evaluated with the basis as stored (Chebyshev series, double precision, as the
-fast method uses it) at 8 ncheb + 1 Chebyshev points of the shell, so it includes the
-error between the SVD nodes and the rounding of the expansion; its rounding floor is
-the floor of the radial step
-3) The partial sums over i are accumulated rank by rank, so all ranks cost about as
-much as one; the loops over the points are innermost (vectorized)
+  R_r = 2^-52 sum_l sqrt(2l+1) wn_{c,l} sum_{i<r} |beta_{i,l+p}| A_i / F_c
+
+with A_i the sum of the absolute Chebyshev coefficients of b_i bounds what the
+rounding of the stored beta and Chebyshev coefficients to double, and of their
+sums at evaluation, changes; I = max_c I_c(K) / F_c is the interpolation bound
+of radial_degree().
+
+Inputs: uc, ud - centre and half width of [u0, u1]
+        lmin   - minimum SH degree
+        lmax   - maximum SH degree
+        nfunc  - number of functionals
+        rpow   - radial power offset of each functional
+        wn     - weights wn[c*(lmax+1) + l]
+        state  - (input) the basis and ik
+                 (output) tb, rb (length P + 1), ikmax
 */
 
 static int
-radial_rank_bounds(const size_t lmin, const size_t lmax, const size_t nfunc, const int * rpow,
-                   const double * wn, const potsynth_radial_workspace * w, double * B)
+radial_bounds(const double uc, const double ud, const size_t lmin, const size_t lmax,
+              const size_t nfunc, const int * rpow, const double * wn, radial_state_t * state)
 {
-  const size_t L1 = lmax + 1, R = w->rho, nc = w->ncheb;
-  const size_t M = 8 * nc + 1;
-  double * bu = malloc(R * M * sizeof(double));  /* b_r at point m: bu[r*M + m] */
-  double * err = malloc(R * M * sizeof(double)); /* B of rank r+1 at point m */
-  double * uu = malloc(M * sizeof(double));
-  double * f = malloc(M * sizeof(double));
-  double * a = malloc(M * sizeof(double));
+  const size_t L1 = lmax + 1, N = state->N, P = state->P, nmin = state->nmin;
+  const size_t M = 8 * P + 1;
+  double * um = malloc(M * sizeof(double));            /* radii */
+  double * bu = malloc(P * M * sizeof(double));        /* b_i at the radii */
+  double * tb = malloc(P * M * sizeof(double));        /* truncation sums of one functional */
+  double * s = malloc(M * sizeof(double));
   double * f2 = malloc(M * sizeof(double));
-  double * T = malloc(nc * sizeof(double));
-  size_t c, m, i, k, l, r;
+  double * A1 = calloc(P, sizeof(double));
+  double * rb = malloc((P + 1) * sizeof(double));
+  size_t c, i, k, l, m, r;
 
-  if (!bu || !err || !uu || !f || !a || !f2 || !T)
+  state->tb = calloc(P + 1, sizeof(double));
+  state->rb = calloc(P + 1, sizeof(double));
+  state->ikmax = 0.0;
+  if (!um || !bu || !tb || !s || !f2 || !A1 || !rb || !state->tb || !state->rb)
     {
+      free(um);
       free(bu);
-      free(err);
-      free(uu);
-      free(f);
-      free(a);
+      free(tb);
+      free(s);
       free(f2);
-      free(T);
-      return -1;
+      free(A1);
+      free(rb);
+      return POTSYNTH_ENOMEM;
     }
-
-  for (r = 0; r < R; ++r)
-    B[r] = 0.0;
 
   for (m = 0; m < M; ++m)
     {
       const double t = cos(M_PI * (double) m / (double) (M - 1));
 
-      uu[m] = w->uc + w->ud * t;
-      T[0] = 1.0;
-      if (nc > 1)
-        T[1] = t;
-      for (k = 2; k < nc; ++k)
-        T[k] = 2.0 * t * T[k - 1] - T[k - 2];
-
-      for (i = 0; i < R; ++i)
+      um[m] = uc + ud * t;
+      for (i = 0; i < P; ++i)
         {
-          double sum = 0.0;
-          for (k = 0; k < nc; ++k)
-            sum += w->basis[i * nc + k] * T[k];
-          bu[i * M + m] = sum;
+          const double * cf = state->cheb + i * P;
+          double b1 = 0.0, b2 = 0.0;
+
+          for (k = P; k-- > 1; )
+            {
+              const double b0 = cf[k] + 2.0 * t * b1 - b2;
+
+              b2 = b1;
+              b1 = b0;
+            }
+          bu[i * M + m] = cf[0] + t * b1 - b2;
         }
+    }
+
+  for (i = 0; i < P; ++i)
+    {
+      for (k = 0; k < P; ++k)
+        A1[i] += fabs(state->cheb[i * P + k]);
     }
 
   for (c = 0; c < nfunc; ++c)
     {
       const double * wc = wn + c * L1;
-      double fmax2 = 0.0;
+      double fmax2 = 0.0, F;
 
-      if (radial_repeat(c, lmin, L1, rpow, wn))
-        continue; /* same component as an earlier functional */
+      if (radial_repeat(c, L1, rpow, wn))
+        continue;
 
-      memset(err, 0, R * M * sizeof(double));
+      memset(tb, 0, P * M * sizeof(double));
       memset(f2, 0, M * sizeof(double));
+      memset(rb, 0, (P + 1) * sizeof(double));
 
       for (l = lmin; l <= lmax; ++l)
         {
-          const double sw = sqrt(2.0 * l + 1.0) * fabs(wc[l]);
+          const double w = wc[l], sw = sqrt(2.0 * (double) l + 1.0) * w;
+          const size_t n = (size_t) ((long) l + rpow[c]);
+          const double * be = state->beta + (n - nmin);    /* be[i*N]: function i */
+          double run = 0.0;
 
-          if (wc[l] == 0.0)
+          if (w == 0.0)
             continue;
 
           for (m = 0; m < M; ++m)
             {
-              f[m] = pow(uu[m], (double) l + rpow[c]);
-              a[m] = 0.0;
-              f2[m] += wc[l] * wc[l] * f[m] * f[m];
+              const double fm = pow(um[m], (double) n);
+
+              f2[m] += w * w * fm * fm;
+              s[m] = 0.0;
             }
 
-          for (r = 0; r < R; ++r)
+          /* the omitted terms, from the last function down */
+          for (i = P; i-- > 0; )
             {
-              const double be = w->beta[(c * R + r) * L1 + l];
-              const double * b = bu + r * M;
-              double * e = err + r * M;
+              const double bi = be[i * N];
+              const double * b = bu + i * M;
+              double * tbi = tb + i * M;
 
               for (m = 0; m < M; ++m)
                 {
-                  a[m] += be * b[m];
-                  e[m] += sw * fabs(f[m] - a[m]);
+                  s[m] += bi * b[m];
+                  tbi[m] += sw * fabs(s[m]);
                 }
+            }
+
+          for (i = 0; i < P; ++i)
+            {
+              run += fabs(be[i * N]) * A1[i];
+              rb[i + 1] += sw * run;
             }
         }
 
       for (m = 0; m < M; ++m)
         fmax2 = fmax(fmax2, f2[m]);
+      if (!(fmax2 > 0.0))
+        continue;
+      F = sqrt(fmax2);
 
-      if (fmax2 > 0.0)
+      state->ikmax = fmax(state->ikmax, state->ik[c] / F);
+      for (r = 0; r < P; ++r)
         {
-          for (r = 0; r < R; ++r)
-            {
-              double bm = 0.0;
-              for (m = 0; m < M; ++m)
-                bm = fmax(bm, err[r * M + m]);
-              B[r] = fmax(B[r], bm / sqrt(fmax2));
-            }
+          double bm = 0.0;
+
+          for (m = 0; m < M; ++m)
+            bm = fmax(bm, tb[r * M + m]);
+          state->tb[r] = fmax(state->tb[r], bm / F);
         }
+      for (r = 0; r <= P; ++r)
+        state->rb[r] = fmax(state->rb[r], DBL_EPSILON * rb[r] / F);
     }
 
+  free(um);
   free(bu);
-  free(err);
-  free(uu);
-  free(f);
-  free(a);
+  free(tb);
+  free(s);
   free(f2);
-  free(T);
+  free(A1);
+  free(rb);
 
-  return 0;
+  return POTSYNTH_SUCCESS;
+}
+
+/*
+radial_select()
+  The rank and the number of Chebyshev terms for a tolerance
+
+  a_r = T_r + I + R_r. rho is the smallest r with a_r <= tol. a_r cannot fall
+below I + R_r, which does not fall with the rank, so a rank is added only while
+T_r is above RADIAL_FLOOR_MARGIN (I + R_r). If the first rank at which it is not
+does not meet tol, that rank is taken: its bound is within the margin of the
+smallest the basis can reach, and it is returned in err, above tol. a_r does
+not depend on tol, so rho cannot decrease as tol decreases.
+
+  Dropping the Chebyshev terms k >= n of the functions changes u^(l+p) by at
+most sum_{i<rho} |beta_{i,l+p}| A_i q(n), with q(n) the largest relative tail
+sum_{k>=n} |c_ik| / A_i of the first rho series, so the bound grows by at most
+G q(n), G = R_rho / 2^-52. Terms are dropped while that fits in what a_rho
+leaves of tol (at the floor: while it is within the same margin).
+
+Inputs: tol   - tolerance of the radial error
+        state - the basis and its bounds
+        rho   - (output) number of radial functions
+        ncheb - (output) Chebyshev terms per function
+        err   - (output) bound of the radial error with rho functions of ncheb
+                terms; above tol if the tolerance is not reached
+*/
+
+static int
+radial_select(const double tol, const radial_state_t * state, size_t * rho, size_t * ncheb, double * err)
+{
+  const size_t P = state->P;
+  const double * tb = state->tb, * rb = state->rb, ik = state->ikmax;
+  double * tl = calloc(P, sizeof(double)), * A1 = calloc(P, sizeof(double));
+  double a, slack, G, q = 0.0;
+  size_t r, i, k, n;
+
+  if (!tl || !A1)
+    {
+      free(tl);
+      free(A1);
+      return POTSYNTH_ENOMEM;
+    }
+
+  for (r = 1; r < P; ++r)
+    {
+      if (tb[r] + ik + rb[r] <= tol || tb[r] <= RADIAL_FLOOR_MARGIN * (ik + rb[r]))
+        break;
+    }
+  a = tb[r] + ik + rb[r];
+
+  slack = (a > tol) ? RADIAL_FLOOR_MARGIN * (ik + rb[r]) : tol - a;
+  G = rb[r] / DBL_EPSILON;
+  for (i = 0; i < r; ++i)
+    {
+      for (k = 0; k < P; ++k)
+        A1[i] += fabs(state->cheb[i * P + k]);
+    }
+  for (n = P; n > 1; --n)
+    {
+      double qn = 0.0;
+
+      for (i = 0; i < r; ++i)
+        qn = fmax(qn, (tl[i] + fabs(state->cheb[i * P + n - 1])) / A1[i]);
+      if (G * qn > slack)
+        break;
+      for (i = 0; i < r; ++i)
+        tl[i] += fabs(state->cheb[i * P + n - 1]);
+      q = qn;
+    }
+
+  *rho = r;
+  *ncheb = n;
+  *err = a + G * q;
+
+  free(tl);
+  free(A1);
+
+  return POTSYNTH_SUCCESS;
 }

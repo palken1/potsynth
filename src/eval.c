@@ -744,7 +744,7 @@ fast_point(const double r, const double theta, const double phi, const size_t ld
   double * acc = k2 + round8(ww);
   double * T = acc + 2 * round8(nlayp);
   double * b = T + round8(ncheb);
-  double ph, zt, zp, t;
+  double ph, d1, d2, t;
   long l1, l2;
   size_t a, i, k, c;
 
@@ -757,16 +757,29 @@ fast_point(const double r, const double theta, const double phi, const size_t ld
     }
 
   ph = reduce_phi(phi);
-  zt = theta * w->inv_h1;
-  zp = ph * w->inv_h2;
 
   window_origin(theta, ph, &l1, &l2, w);
+
+  /* position relative to the first node of the window, theta nf / (2 pi) - l1. Rounding the
+     product before the subtraction would lose the last digits of the angle, which a field
+     with a steep gradient shows at the tightest tolerances (the radial bound assumes the
+     point is where the caller put it). nf / (2 pi) is the sum of two doubles and the
+     subtraction is inside a fused multiply-add */
+  {
+    static const double i2pi_h = 0x1.45f306dc9c883p-3, i2pi_l = -0x1.6b01ec5417056p-57;
+    const double n1 = (double) w->nf1, n2 = (double) w->nf2;
+    const double p1 = n1 * i2pi_h, q1 = fma(n1, i2pi_h, -p1) + n1 * i2pi_l;
+    const double p2 = n2 * i2pi_h, q2 = fma(n2, i2pi_h, -p2) + n2 * i2pi_l;
+
+    d1 = fma(theta, p1, -(double) l1) + theta * q1;
+    d2 = fma(ph, p2, -(double) l2) + ph * q2;
+  }
 
   /* window weights */
   for (a = 0; a < ww; ++a)
     {
-      k1[a] = potsynth_window((zt - (double) (l1 + (long) a)) * ihalf, w->beta);
-      k2[a] = potsynth_window((zp - (double) (l2 + (long) a)) * ihalf, w->beta);
+      k1[a] = potsynth_window((d1 - (double) a) * ihalf, w->beta);
+      k2[a] = potsynth_window((d2 - (double) a) * ihalf, w->beta);
     }
 
   /* radial functions of the caller: the window sum covers the layers of the
@@ -810,7 +823,9 @@ fast_point(const double r, const double theta, const double phi, const size_t ld
   /* radial values b_i(t) */
   if (rad->ud > 0.0)
     {
-      t = (w->a / r - rad->uc) / rad->ud;
+      /* (a/r - uc) / ud without the rounding of a/r, which a function of high degree
+         multiplies by its degree */
+      t = fma(-rad->uc, r, w->a) / (rad->ud * r);
       t = (t > 1.0) ? 1.0 : ((t < -1.0) ? -1.0 : t);
     }
   else

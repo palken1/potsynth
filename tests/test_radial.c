@@ -379,9 +379,11 @@ refinement stopped after one pass that did not halve the bound); with EGM2008
 the server rerun of 2026-11-26 found 1.9 eps at eps = 1e-10. Also: the rank does not fall
 as eps is tightened; err_radial agrees with an independent long double bound
 (between the Chebyshev points too); a thick shell (0-2000 km, g); and two
-shells whose bound has a rounding floor above rank_tol (inside r = a, and
-eps = 1e-14), where the rank must stay near the knee of the bound rather than
-grow towards the number of nodes.
+cases where the bound of potsynth 6523ec7, whose basis was computed in double,
+had a rounding floor above rank_tol: inside r = a at eps = 1e-10, which the
+basis computed in double-double reaches, and eps = 1e-14 on the GOCE shell,
+where the bound stops at the rounding of the stored basis, above rank_tol, with
+a rank that does not grow towards the number of nodes.
 */
 
 static void
@@ -469,14 +471,14 @@ test_radial_bound(void)
               potsynth_radial_free(rw);
             }
 
-          /* rounding floor above rank_tol: inside r = a (the topographic surface, floor
-           * about 2e-10), and eps = 1e-14 on the GOCE shell (floor about 3e-13); the
-           * rank stays near the knee of the bound instead of growing with the number of
-           * nodes (at eps = 1e-14 it is 31, against 13 at the knee of eps = 1e-13: the
-           * first pass starts at a larger Chebyshev degree) */
+          /* inside r = a (the topographic surface) at eps = 1e-10: potsynth 6523ec7 returned
+           * 9.9e-10 at rho = 12, the floor of a basis computed in double; the bound is now
+           * within rank_tol. eps = 1e-14 on the GOCE shell: the bound cannot go below the
+           * rounding of the stored basis (about 2e-14 here; 6523ec7: 7e-13 at rho = 31), so
+           * it stays above rank_tol, at a rank near that of eps = 1e-13 */
           {
             const double s0[2] = { a / (a + 8.9e3), u0 }, s1[2] = { a / (a - 21.8e3), u1 };
-            const size_t rmax[2] = { 20, 40 };
+            const size_t rmax[2] = { 20, 20 };
             int j;
 
             for (j = 0; j < 2; ++j)
@@ -488,17 +490,17 @@ test_radial_bound(void)
                 ps_test(rw == NULL, "radial bound: floor case %d allocation", j);
                 if (rw == NULL)
                   continue;
-                ps_test(!(rw->rho <= rmax[j] && rw->err > 0.0 && rw->err < 1e-8),
-                        "radial bound: floor case %d rho=%zu (at most %zu) err_radial %.2e", j, rw->rho,
-                        rmax[j], rw->err);
+                ps_test(!(rw->rho <= rmax[j] && rw->err > 0.0 &&
+                          ((j == 0) ? (rw->err <= tol) : (rw->err > tol && rw->err < 1e-13))),
+                        "radial bound: floor case %d rho=%zu (at most %zu) err_radial %.2e (rank_tol %.0e)",
+                        j, rw->rho, rmax[j], rw->err, tol);
                 potsynth_radial_free(rw);
               }
           }
         }
       else
         {
-          /* thick shell 0-2000 km, g (the rounding floor of this model's bound there is
-           * 5.3e-11, so eps = 1e-9 is the tightest well above it) */
+          /* thick shell 0-2000 km, g */
           const double u0 = a / (a + 2000.0e3), u1 = 1.0;
           const double e2[2] = { 1e-6, 1e-9 };
 

@@ -120,6 +120,14 @@ The error codes are:
 
    The option is not supported, for example :math:`L >` :c:macro:`POTSYNTH_LMAX`.
 
+.. c:macro:: POTSYNTH_ETOL
+
+   The requested accuracy was not reached. No function returns this code: a set-up of the
+   fast method that cannot reach a tolerance succeeds and passes the code once to the
+   error handler, with a message that names the tolerance, the figure that exceeds it and
+   the accuracy the set-up supports (the default handler prints it as a warning). The
+   same information is in ``tol_status`` and ``eps_claim`` of :c:struct:`potsynth_info`.
+
 Coefficient layout
 ==================
 
@@ -185,7 +193,8 @@ Parameters
 
    .. c:member:: double rank_tol
 
-      Tolerance of the radial SVD; 0 means :math:`0.5\,\varepsilon`.
+      Tolerance of the radial step (the bound ``err_radial`` of
+      :c:struct:`potsynth_info`); 0 means :math:`0.5\,\varepsilon`.
 
    .. c:member:: size_t npts_hint
 
@@ -1160,20 +1169,35 @@ Introspection
    - ``ncomp``, the number of irreducible components (``eps`` is relative to each);
    - ``err_radial``, the bound of the error of the radial basis over the shell, relative
      to the size of each component. It is at most ``rank_tol`` (default ``eps/2``) unless
-     the tolerance is below, or within a few times, the rounding floor of the bound,
-     which it then shows. The bound adds the errors of all degrees in absolute value,
-     so its floor depends on the model and the shell: for EGM2008 at degree 2190 from
-     about :math:`5\times10^{-14}` (:math:`g` and :math:`T` on a satellite shell) to
-     :math:`10^{-10}` (:math:`g` and :math:`T` from the surface upwards) and
-     :math:`2\times10^{-10}` on a shell reaching 21 km below :math:`r = a` (the errors of
-     the field itself are much smaller). -1 if not known (radial functions of the
-     caller, or a model read from a file);
-   - ``err_check``, the largest error found by the window check after set-up, against the
+     the tolerance is below the floor of the bound, the rounding of the stored basis,
+     which it then shows (``tol_status`` has :c:macro:`POTSYNTH_TOL_RADIAL`). The bound
+     adds the errors of all degrees in absolute value, so its floor depends on the model
+     and the shell: for EGM2008 at degree 2190 from :math:`3\times10^{-15}` (:math:`g`
+     and :math:`T` on the GOCE shell) to :math:`10^{-12}` (:math:`g` and :math:`T` from
+     the surface to 100 km or more) and :math:`5\times10^{-13}` on a shell reaching 21 km
+     below :math:`r = a`. -1 if not known (radial functions of the caller, or a model read
+     from a file);
+   - ``err_check``, the largest error found by the check after set-up, against the
      direct sum at the points where the window error is likely to be largest, relative to
-     the size of each component. It is at most ``eps`` when the check passed; it can exceed
-     ``eps`` near the rounding floor or with a non-default ``sigma``, after the largest
-     width or four widenings. -1 if there was no check (window width given, or a model
-     read from a file).
+     the size of each component. The check reports and does not change the window: where
+     it exceeds ``eps`` (near the rounding of double, or with a non-default ``sigma``),
+     ``tol_status`` has :c:macro:`POTSYNTH_TOL_CHECK`. -1 if there was no check (window
+     width given, or a model read from a file);
+   - ``tol_status``, 0 if the set-up reached its tolerances, or the sum of
+     :c:macro:`POTSYNTH_TOL_RADIAL` (``err_radial`` is above the tolerance of the radial
+     step) and :c:macro:`POTSYNTH_TOL_CHECK` (``err_check`` is above ``eps``). The set-up
+     then succeeded and reported :c:macro:`POTSYNTH_ETOL` once through the error handler;
+   - ``eps_claim``, the smallest ``eps`` the set-up supports: the largest of ``eps``,
+     twice ``err_radial`` (the radial step has half of ``eps``) and ``err_check``, of
+     those that are known. It equals ``eps`` when ``tol_status`` is 0 and ``rank_tol`` is
+     not above ``eps/2``; -1 if neither error is known. A program that needs ``eps``
+     compares the two:
+
+     .. code-block:: c
+
+        potsynth_get_info(&info, w);
+        if (info.tol_status != 0)
+          fprintf(stderr, "accuracy %g in place of %g\n", info.eps_claim, eps);
 
    The fast-method fields are zero for the direct method.
 
