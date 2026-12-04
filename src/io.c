@@ -21,6 +21,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
 #include <stdint.h>
 #include <math.h>
 
@@ -28,7 +29,13 @@
 
 #define IO_MAGIC                     "PSYNTHW1"
 #define IO_BOM                       UINT64_C(0x0102030405060708)
-#define IO_MAXIDX                    (1L << 40) /* bound on grid row and column indices */
+/* bound on grid row and column indices, so that row_hi - row_lo + 1 fits in a long
+ * (32 bits with MSVC, where 1L << 40 is undefined) */
+#if LONG_MAX > 0x7fffffffL
+#define IO_MAXIDX                    (1L << 40)
+#else
+#define IO_MAXIDX                    (1L << 29)
+#endif
 #define IO_FLAG_MAP                  0x1 /* flags (last unsigned header value): output map stored */
 #define IO_FLAG_NORADIAL             0x2 /* one radial function and no function of the caller */
 #define NHEAD_U                      17
