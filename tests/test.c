@@ -8,7 +8,6 @@
  * test_util.c    - scaled powers, cos/sin(m phi), FFT lengths
  * test_quad.c    - Gauss-Legendre quadrature, window transform, window width
  * test_fft.c     - FFT conventions relied on by the set-up (potsynth_fft.h)
- * test_svd.c     - one-sided Jacobi SVD
  * test_dd.c      - double-double arithmetic of the radial set-up
  * test_radial.c  - radial basis
  * test_rule.c    - choice of the rank and the window width, status of a set-up that does not reach eps
@@ -64,7 +63,6 @@
 #include "test_util.c"
 #include "test_quad.c"
 #include "test_fft.c"
-#include "test_svd.c"
 #include "test_dd.c"
 #include "test_radial.c"
 #include "test_window.c"
@@ -97,7 +95,6 @@ main(void)
   test_util();
   test_quad();
   test_fft();
-  test_svd();
   test_dd();
   test_radial();
   test_window_shell();

@@ -474,10 +474,14 @@ class _Evaluator:
     @property
     def info(self):
         """Parameters chosen at set-up (method, window width, radial rank, grid size,
-        number of irreducible components...)."""
+        number of irreducible components...) and its accuracy: err_radial, err_check,
+        eps_claim (the smallest eps the set-up supports) and tol_status (0, or the sum of
+        potsynth.TOL_RADIAL and potsynth.TOL_CHECK for the tolerances not reached; the
+        set-up then gave a RuntimeWarning)."""
         i = _lib.Info_t()
         lib.potsynth_get_info(ctypes.byref(i), self._ptr)
-        d = {name: getattr(i, name) for name, _ in _lib.Info_t._fields_ if name != "reserved"}
+        d = {name: getattr(i, name) for name, _ in _lib.Info_t._fields_
+             if name not in ("reserved", "reserved_i")}
         d["method"] = _METHOD_NAMES.get(d["method"], d["method"])
         return d
 

@@ -33,25 +33,22 @@ First public release.
 - The radial step bounds the maximum of each irreducible component's error over the sphere, not its
   root mean square: by the addition theorem a degree-l part is at most sqrt(2l+1) times
   its rms anywhere. The rank is the smallest whose bound, on a fine set of radii (between
-  the radial nodes too), is within eps/2 (default `rank_tol`, was 0.1 eps). This fixes
-  errors of up to 50 eps for EGM2008 on Earth's topographic surface (shells reaching
-  inside r = a); satellite shells need one or two more radial functions.
+  the radial nodes too), is within eps/2 (default `rank_tol`). On Earth's topographic
+  surface (shells reaching inside r = a) a bound of the rms alone would leave errors of up
+  to 50 eps for EGM2008.
 - The radial basis is computed in double-double arithmetic (portable C99,
   `src/potsynth_dd.h`) and rounded to double once. The number of radial nodes depends on
   the model and the shell, not on eps, and the bound of a rank is the sum of its
   truncation (summed from the omitted terms, so without a rounding floor), the
   interpolation error and the rounding of the stored numbers. The rank therefore cannot
   fall when eps is tightened, and does not depend on the compiler, the optimization level
-  or the last digit of the input. (With the basis computed in double and the number of
-  nodes chosen from eps, the rank fell with a tighter eps in 10 of 46 cases of model and
-  shell, and differed between two machines in one of 168 set-ups.) The floor of the bound
-  is lower: for EGM2008 on a shell reaching inside r = a, 5e-13 in place of 5e-10. Where
-  eps/2 is below the floor, the rank stops at the floor and `err_radial` reports the
-  bound.
+  or the last digit of the input. The floor of the bound depends on the model and the
+  shell: for EGM2008 at degree 2190 from 3e-15 (g and T on the GOCE shell) to 5e-13 (a
+  shell reaching inside r = a). Where eps/2 is below the floor, the rank stops at the
+  floor and `err_radial` reports the bound.
 - The evaluation forms (a - u_c r) / (u_d r) and the position of a point in its grid cell
   with fused multiply-adds, so that a/r and the angles are not rounded before the node is
-  subtracted. The bound of the radial error assumes this; with the rounding, the error
-  exceeded the bound at the floor.
+  subtracted, as the bound of the radial error assumes.
 - Window width chosen per irreducible component and shell: the table measured for the magnetic field
   is a lower bound, and the width is raised where an irreducible component has its power near the band
   edge (where the window's aliasing error is largest; e.g. the horizontal gravity
@@ -81,8 +78,7 @@ First public release.
   own functionals, so its cost does not grow with the number of fields; the copy of the
   coefficients is freed after the set-up of a fast model.
 - `err_radial` and `err_check` in `potsynth_info`: the error bound of the radial basis
-  and the largest error of the window check after set-up, so that a tolerance below
-  the rounding floor (or a non-default `sigma`) no longer passes unnoticed.
+  and the largest error of the window check after set-up.
 - A set-up that does not reach a tolerance (the floor of the radial bound, or a check
   above `eps`) succeeds and says so: `POTSYNTH_ETOL` is reported once through the error
   handler (a warning with the default handler), and `potsynth_info` has `tol_status`
@@ -168,6 +164,9 @@ First public release.
   one place, and an unknown one is an error;
   `rows()` (the outputs of a point next to each other), the colatitude range
   (`theta_min`, `theta_max`) and model files (`write()`, `potsynth.read()`) for all models.
+- `info` of a model has the accuracy of its set-up: `err_radial`, `err_check`,
+  `eps_claim` and `tol_status` (bits `potsynth.TOL_RADIAL`, `potsynth.TOL_CHECK`). A
+  set-up that does not reach its tolerance gives a `RuntimeWarning`.
 - The same attributes and defaults in all models: `outputs` names the outputs (also of
   `Model` and `SetsModel`, with `names=`), `quantities` holds the requested quantities
   of the front-ends, `rmin` and `rmax` default to None (direct method only, or the

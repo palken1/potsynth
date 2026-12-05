@@ -682,6 +682,39 @@ def test_front_ends():
     print("  front-end checks done")
 
 
+def test_status():
+    # a set-up that reaches eps: no warning, tol_status 0, eps_claim = eps; one below the
+    # rounding floor of the radial bound: it succeeds, warns once (RuntimeWarning), sets
+    # TOL_RADIAL and claims an eps above the one requested. Its error is checked against
+    # twice the claim: at 1e-15 the claim (4e-15) is at the rounding level, where the check
+    # after set-up compares with a direct sum in double and cannot bound the error exactly
+    import warnings
+    L, a, rmin, rmax, gh, r, th, ph, Bref = read_ref(os.path.join(HERE, "data", "ref_L185_s3.bin"))
+    for eps, floor in ((1e-6, False), (1e-15, True)):
+        with warnings.catch_warnings(record=True) as wl:
+            warnings.simplefilter("always")
+            m = potsynth.MagModel(gh, lmax=L, a=a, rmin=rmin, rmax=rmax, eps=eps, method="fast")
+        msgs = [str(x.message) for x in wl if issubclass(x.category, RuntimeWarning)]
+        i = m.info
+        if floor:
+            err = rel_err(np.array(m(r, th, ph)), Bref)
+            check(len(msgs) == 1 and "not reached" in msgs[0] and i["tol_status"] & potsynth.TOL_RADIAL
+                  and i["err_radial"] > 0.5 * eps and i["eps_claim"] >= 2.0 * i["err_radial"]
+                  and i["eps_claim"] > eps and err <= 2.0 * i["eps_claim"],
+                  f"status below the floor: {msgs} {i['tol_status']} {i['err_radial']:.2e} "
+                  f"{i['eps_claim']:.2e} err {err:.2e}")
+        else:
+            check(not msgs and i["tol_status"] == 0 and i["eps_claim"] == eps and i["err_radial"] <= 0.5 * eps,
+                  f"status at eps = {eps:g}: {msgs} {i['tol_status']} {i['eps_claim']}")
+    # the warning is not an error: a later failure still raises with its own message
+    try:
+        potsynth.MagModel(gh, lmax=L, a=a, rmin=rmax, rmax=rmin, method="fast")
+        check(False, "rmin > rmax did not raise")
+    except potsynth.PotsynthError as e:
+        check("not reached" not in str(e), f"stale warning in an error: {e}")
+    print("  status of set-ups that do not reach eps done")
+
+
 def test_version():
     # the Python package and the C library carry the same version
     import re
@@ -721,6 +754,7 @@ if __name__ == "__main__":
     test_version()
     test_front_ends()
     test_reference()
+    test_status()
     test_api()
     test_grav()
     test_hessian()

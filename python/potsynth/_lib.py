@@ -17,6 +17,7 @@ import ctypes.util
 import os
 import sys
 import threading
+import warnings
 
 c_double_p = ctypes.POINTER(ctypes.c_double)
 
@@ -25,6 +26,11 @@ POTSYNTH_EINVAL = 1
 POTSYNTH_ENOMEM = 2
 POTSYNTH_EDOM = 3
 POTSYNTH_EUNSUP = 4
+POTSYNTH_ETOL = 5               # requested accuracy not reached: a warning, the set-up succeeds
+
+# tolerances a set-up did not reach (info["tol_status"])
+TOL_RADIAL = 1                  # err_radial is above the tolerance of the radial step
+TOL_CHECK = 2                   # err_check is above eps
 
 METHOD_AUTO, METHOD_FAST, METHOD_DIRECT = 0, 1, 2
 THETA_P, THETA_DP, THETA_PSIN, THETA_S2A, THETA_S2B = 0, 1, 2, 3, 4
@@ -126,7 +132,10 @@ class Info_t(ctypes.Structure):
                 ("ncomp", ctypes.c_size_t),
                 ("err_radial", ctypes.c_double),
                 ("err_check", ctypes.c_double),
-                ("reserved", ctypes.c_double * 8)]
+                ("eps_claim", ctypes.c_double),
+                ("tol_status", ctypes.c_int),
+                ("reserved_i", ctypes.c_int),
+                ("reserved", ctypes.c_double * 6)]
 
 
 def _libname(base):
@@ -293,13 +302,17 @@ def strerror(status):
 
 
 # error handler: the library reports errors through a handler (like GSL); record
-# the first error of each call per thread, so it can be raised as an exception
+# the first error of each call per thread, so it can be raised as an exception.
+# POTSYNTH_ETOL is not an error (the set-up succeeded): it is shown as a RuntimeWarning
 _errors = threading.local()
 
 ERROR_HANDLER_T = ctypes.CFUNCTYPE(None, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_int)
 
 
 def _handler(reason, file, line, errno):
+    if errno == POTSYNTH_ETOL:
+        warnings.warn(f"potsynth: {reason.decode()}", RuntimeWarning, stacklevel=2)
+        return
     if getattr(_errors, "first", None) is None:
         _errors.first = (errno, reason.decode())
 

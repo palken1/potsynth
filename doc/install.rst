@@ -149,7 +149,7 @@ Tests
    the same style as GSL's tests, it prints only failures; set
    ``POTSYNTH_TEST_VERBOSE=1`` to see every check. It includes:
 
-   ``test_util.c``, ``test_quad.c``, ``test_fft.c``, ``test_svd.c``, ``test_radial.c``, ``test_alf.c``
+   ``test_util.c``, ``test_quad.c``, ``test_fft.c``, ``test_dd.c``, ``test_radial.c``, ``test_alf.c``
       Unit tests of the internal components, each checked against an independent
       reference (long double, brute force, or analytic identities):
 

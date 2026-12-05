@@ -380,47 +380,12 @@ relative tails :math:`\sum_{k \ge n} |c_{ik}| / A_i` of the series, which has to
 :math:`\tau_r - a_\rho` (at the floor, in the same margin of 10%). ``err_radial`` is
 :math:`a_\rho + G\,q(n_{\rm cheb})`.
 
-Until this rule, the SVD was computed in double and the bound evaluated from the stored
-basis, as the sum over the degrees of :math:`|u^{l+p} - \sum_i \beta_{i,l} b_i(u)|`.
-That bound had a rounding floor of its own, well above :math:`\epsilon_{\rm mach}`: for
-EGM2008 at degree 2190 from :math:`5\times10^{-14}` (:math:`g` and :math:`T` on the GOCE
-shell) to :math:`2\times10^{-10}` (a shell reaching 21 km below :math:`r = a`). :math:`K`
-was chosen from the tolerance and raised by a quarter in passes while that lowered the
-rank, and below the floor the basis was taken at a knee of the bound. Those choices
-compared rounding residues with thresholds, so the rank could fall when the tolerance
-was tightened (in 10 of 46 cases of model and shell, LCS-1 and EGM2008 on 12 shells, over
-:math:`\varepsilon = 10^{-3}` to :math:`10^{-14}`) and could differ between machines. On
-the 552 set-ups of those cases, the present rule gives the same rank in 404
-of the 414 where the earlier one met :math:`\tau_r`, and a smaller one in the other 10;
-in the 138 where the earlier one was at its floor, the rank is larger in 120 (by up to
-10 on thick shells at :math:`10^{-14}`), and 67 set-ups are at the present floor.
-
-An earlier version bounded the root mean square in place of the maximum, with
-:math:`\tau_r = 0.1\varepsilon`, and compared summed (not root-sum-square) Chebyshev
-tails with summed function sizes when lowering :math:`K`. At satellite altitude the
-maximum stayed below :math:`\varepsilon`, but for EGM2008 on Earth's topographic surface
-the horizontal gravity reached :math:`5\varepsilon` and the horizontal gradients
-:math:`50\varepsilon`, the maximum over mountains exceeding the root mean square over the
-sphere by more than 10. The bound above costs one or two radial functions more on
-satellite shells (for LCS-1 at :math:`10^{-6}`, 7 in place of 6; for EGM2008 at
-:math:`10^{-10}`, 10 in place of 8), and keeps EGM2008 on the surface within
-:math:`0.15\varepsilon`.
-
-The version before 0.1.0 took the rank from the singular values, raised it until the
-bound held at the nodes (accepting a rank whose bound had not fallen by 4 times over the
-next 3 ranks, or was within 4 times an estimated floor of :math:`64\,\epsilon_{\rm mach}`
-times the sum of the terms), then checked the bound between the nodes, tightening the
-rank tolerance and doubling :math:`K` until the bound stopped halving. A sweep of 2214
-cases against a brute-force reference (EGM2008 to degrees 360, 720 and 2190, LCS-1 and
-MF7; 246 shells from 25 km below :math:`r = a` to 3450 km above it;
-:math:`\varepsilon = 10^{-4}` to :math:`10^{-14}`) found its bound above an achievable
-:math:`\tau_r` in 332 cases, typically by 2 to 5 times (EGM2008 :math:`g` and :math:`T` on
-the GOCE shell at :math:`\varepsilon = 10^{-10}`: :math:`3\tau_r`), and up to 250 times
-above the floor at tight tolerances: its Chebyshev degree was too small for the rank, a
-plateau of one rank ended the refinement, and the stall test and floor estimate accepted
-early. The rule that followed it (the SVD in double with :math:`K` raised in passes,
-described above) left 17 of those cases above :math:`\tau_r`, all with :math:`\tau_r`
-within 3 times the floor of its bound, and took less time.
+The maximum, not the root mean square over the sphere, has to be bounded: for EGM2008 on
+Earth's topographic surface the maximum over mountains exceeds the root mean square by
+more than 10, and a basis that bounds only the root mean square leaves errors of
+:math:`5\varepsilon` in the horizontal gravity and :math:`50\varepsilon` in the horizontal
+gradients there. The pointwise bound costs one or two radial functions more on satellite
+shells.
 
 **Curl and divergence.** The approximation replaces :math:`u^{l+2}` in the radial
 and horizontal parts by the same function :math:`a_l(u) \approx u^{l+2}`. The result is
@@ -958,11 +923,7 @@ uniform in the shell for the sizes of the irreducible components. The largest er
 relative to the size of each component, is ``err_check``. The check reports and does not
 change the width: if ``err_check`` exceeds :math:`\varepsilon` the set-up succeeds,
 reports :c:macro:`POTSYNTH_ETOL` once through the error handler, and sets
-``tol_status`` and ``eps_claim`` in :c:struct:`potsynth_info`. (An earlier version then
-raised :math:`w` by one and rebuilt the grid, up to four times. For LCS-1 and EGM2008 on
-the Swarm and GOCE shells and the topographic surface, :math:`10^{-3}` to
-:math:`10^{-14}`, that changed the width in 4 of 168 set-ups, from 15 to 16, at
-:math:`10^{-13}` and :math:`10^{-14}`.)
+``tol_status`` and ``eps_claim`` in :c:struct:`potsynth_info`.
 
 A model with more than 64 irreducible components (many fields on one grid) is checked for the 64
 irreducible components with the largest share of their power in the highest eighth of the degrees,

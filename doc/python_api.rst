@@ -84,7 +84,12 @@ Magnetic models
 
       A dictionary of the parameters chosen during set-up: ``method``, ``w``,
       ``sigma``, ``rho``, ``ncheb``, ``nf1``, ``nf2``, ``nrows``, ``grid_bytes``,
-      ``lmin``, ``lmax``, ``mmax``, ``nfunc`` and ``nout``.
+      ``lmin``, ``lmax``, ``mmax``, ``nfunc``, ``nout`` and ``ncomp``, and the accuracy of
+      the set-up: ``err_radial``, ``err_check``, ``eps_claim`` and ``tol_status``, as in
+      :c:struct:`potsynth_info`. ``tol_status`` is 0, or the sum of
+      ``potsynth.TOL_RADIAL`` and ``potsynth.TOL_CHECK`` for the tolerances that were not
+      reached; the set-up then succeeded and gave a ``RuntimeWarning``, and
+      ``eps_claim`` is the smallest ``eps`` it supports.
 
    .. py:classmethod:: from_shc(filename, lmax=0, a=6371.2, rmin=None, rmax=None, **kwargs)
 

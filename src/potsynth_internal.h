@@ -310,7 +310,6 @@ potsynth_radial_workspace * potsynth_radial_alloc(const double u0, const double 
 potsynth_radial_workspace * potsynth_radial_alloc_caller(const size_t nrad, const size_t lmax,
                                                          const size_t nfunc);
 void potsynth_radial_free(potsynth_radial_workspace * w);
-int potsynth_svd_jacobi(const size_t n, const size_t p, double * X, double * V, double * sv);
 
 /* setup.c */
 potsynth_workspace * potsynth_alloc_setp(const size_t lmin, const size_t lmax, const size_t mmax,

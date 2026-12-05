@@ -23,10 +23,11 @@ from .geodesy import (GRS80, WGS84, Ellipsoid, geodetic_to_geocentric, normal_gr
 
 from ._lib import library_path  # noqa: E402  (path of the loaded C library)
 from ._lib import VERSION as __version__  # noqa: E402  (checked against the library at import)
+from ._lib import TOL_RADIAL, TOL_CHECK  # noqa: E402  (bits of info["tol_status"])
 
 __all__ = ["MagModel", "GravModel", "Model", "Functional", "ShcModel", "read_shc", "rtp_to_nec",
            "GfcModel", "read_gfc", "tensor_matrix", "tensor_rtp_to_nec", "tensor_rtp_to_xyz",
            "Ellipsoid", "WGS84", "GRS80", "geodetic_to_geocentric", "normal_zonals",
            "subtract_normal_field", "normal_gravity", "coef_vector",
            "idx", "nlm", "PotsynthError", "DomainError", "VshModel", "Radial", "read",
-           "LoadedModel", "SetsModel", "Output", "Term"]
+           "LoadedModel", "SetsModel", "Output", "Term", "TOL_RADIAL", "TOL_CHECK"]
