@@ -8,6 +8,28 @@
 
 #define TEST_SHC_FILE                "test_shc_tmp.shc"
 
+/* set LC_NUMERIC to a locale whose decimal character is a comma; the previous locale is
+ * copied to saved (restore it with setlocale(LC_NUMERIC, saved)). Returns 0 if the
+ * system has no such locale, and the test is then skipped */
+static int
+test_comma_locale(char * saved, const size_t len)
+{
+  const char * names[] = { "de_DE.UTF-8", "de_DE.utf8", "de_DE", "German_Germany.1252", "fr_FR.UTF-8" };
+  size_t k;
+
+  snprintf(saved, len, "%s", setlocale(LC_NUMERIC, NULL));
+
+  for (k = 0; k < sizeof(names) / sizeof(names[0]); ++k)
+    {
+      if (setlocale(LC_NUMERIC, names[k]) != NULL && localeconv()->decimal_point[0] == ',')
+        return 1;
+    }
+
+  setlocale(LC_NUMERIC, saved);
+
+  return 0;
+}
+
 /* write a file with the given contents */
 static void
 test_shc_write(const char * contents)
@@ -169,6 +191,34 @@ test_shc(void)
   /* no header */
   test_shc_write("# only comments\n");
   test_shc_fail("missing header", POTSYNTH_EINVAL);
+
+  /* numbers have a decimal point whatever the locale of the program: with a comma as the
+   * decimal character the file is read as in the C locale, and a comma in a number is
+   * refused */
+  {
+    char saved[64];
+
+    if (test_comma_locale(saved, sizeof(saved)))
+      {
+        potsynth_shc * shc;
+
+        test_shc_write("1 1 1 1 1\n2015.5\n1 0 1.5\n1 1 -2.25e1\n1 -1 3.0\n");
+        shc = potsynth_shc_read(TEST_SHC_FILE, 0);
+        ps_test(shc == NULL, "shc: file read in a locale with a decimal comma");
+        if (shc)
+          {
+            ps_test(shc->epoch != 2015.5 || shc->gh[potsynth_idx(1L, 0L, 1L, 1L)] != 1.5 ||
+                    shc->gh[potsynth_idx(1L, 1L, 1L, 1L)] != -22.5,
+                    "shc: values do not depend on the locale");
+            potsynth_shc_free(shc);
+          }
+
+        test_shc_write("1 1 1 1 1\n2015.5\n1 0 1,5\n1 1 2.0\n1 -1 3.0\n");
+        test_shc_fail("decimal comma in a number", POTSYNTH_EINVAL);
+
+        setlocale(LC_NUMERIC, saved);
+      }
+  }
 
   remove(TEST_SHC_FILE);
 

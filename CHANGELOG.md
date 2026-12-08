@@ -118,7 +118,7 @@ First public release.
   the free functions accept NULL, as `free()` does; colatitudes up to 1e-6 rad
   outside [0, pi] are accepted (pi in single precision), with the smooth continuation of
   the field across the pole; the direct method refuses a point where (a/r)^lmax would overflow
-  (it gave NaN); CMake looks for Homebrew's libomp on macOS; `sigma` below 1 is rejected (it overflowed the grid); `potsynth_read`
+  (it gave NaN); CMake looks for Homebrew's libomp on macOS; `sigma` below 1, above 64 or not finite is rejected (it overflowed the grid); `potsynth_read`
   checks the sizes in the file header (window inside the stored rows and columns, no
   overflow); a radial function of the caller that fails after the points were validated
   gives NaN for those points and an error, in C and Python (the exception of a Python
@@ -142,6 +142,9 @@ First public release.
   a given degree as the `.gfc` reader.
 - Gravity (`potsynth_grav.h`): potential V, acceleration g and gravity gradient tensor
   T from fully normalized coefficients; ICGEM `.gfc` reader (EGM2008, EIGEN, XGM, ...).
+- Both readers read numbers with a decimal point whatever the locale of the program, and
+  report a read error. The `.gfc` reader ignores the free text before `begin_of_head`, and
+  refuses a file without a coefficient of the degree read or above (a file cut short).
 - Vector spherical harmonics (`potsynth_vsh.h`): any number of vector fields
   sum f_j(r) [a Y r + b Psi + c Phi] with radial functions of the caller; the field,
   its surface divergence and the radial component of its curl; Schmidt or fully

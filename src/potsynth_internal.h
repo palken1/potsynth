@@ -26,6 +26,15 @@
 #define M_LN2  0.69314718055994530941723212145817657
 #endif
 
+/* The target has a fused multiply-add instruction: fma() is then one instruction, and the
+ * compiler may contract a*b + c (-ffp-contract=fast, /fp:contract). One rule for all files:
+ * FP_FAST_FMA alone is not enough, since clang with glibc and macOS do not define it, and
+ * MSVC defines none of the first four macros but uses the instruction with /arch:AVX2 */
+#if defined(FP_FAST_FMA) || defined(__FP_FAST_FMA) || defined(__FMA__) || defined(__ARM_FEATURE_FMA) || \
+    (defined(_MSC_VER) && defined(__AVX2__))
+#define POTSYNTH_HAVE_FMA            1
+#endif
+
 /* GCC/Clang vector extensions for the hot kernels; POTSYNTH_NO_VECEXT forces the
  * portable scalar code (used by other compilers, and tested). On x86 the 4-wide
  * double vectors need AVX: without it they are emulated with SSE2 and passed
@@ -49,6 +58,7 @@
 
 #define POTSYNTH_WMAX                16     /* largest window width in the calibration tables */
 #define POTSYNTH_WMAX_GIVEN          32     /* largest window width the caller may give */
+#define POTSYNTH_SIGMA_MAX           64.0   /* largest oversampling factor the caller may give */
 #define POTSYNTH_AUTO_LMIN           24     /* METHOD_AUTO uses the fast method for lmax >= this */
 
 /* report an error through the error handler and return */
@@ -344,6 +354,7 @@ size_t potsynth_next_smooth(const size_t n, const size_t mult);
 int potsynth_max_threads(const int requested);
 void potsynth_pow_scaled(const double s, const size_t k, double * mant, int * expo);
 void potsynth_sincos_m(const size_t m, const double phi, double * c, double * s);
+int potsynth_parse_double(const char * tok, double * x);
 
 /* window.c */
 int potsynth_window_choose(const double eps, const double sigma);

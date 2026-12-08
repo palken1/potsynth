@@ -343,10 +343,10 @@ eval_outputs(const size_t n, const int rows, double * out, potsynth_eval_workspa
   const potsynth_workspace * w = ew->w;
   const size_t nfunc = w->nfunc;
   const size_t nout = w->nout;
-  long ii;
+  ptrdiff_t ii; /* signed, for OpenMP; long has 32 bits on Windows */
 
 #pragma omp parallel for private(ii) schedule(static) num_threads(ew->nthreads) if (n > 100000)
-  for (ii = 0; ii < (long) n; ++ii)
+  for (ii = 0; ii < (ptrdiff_t) n; ++ii)
     {
       const size_t i = (size_t) ii;
 #ifdef _OPENMP
@@ -522,7 +522,7 @@ validate(const size_t n, const double * r, const double * theta, const double * 
 {
   const potsynth_workspace * w = ew->w;
   double lnmax = HUGE_VAL;
-  long i;
+  ptrdiff_t i;
 
   if (w->method != POTSYNTH_METHOD_FAST && w->nrad == 0)
     {
@@ -539,7 +539,7 @@ validate(const size_t n, const double * r, const double * theta, const double * 
 
   if ((w->nrad > 0 && !radial_range(w)) || n < POTSYNTH_PAR_MIN || ew->nthreads <= 1)
     {
-      for (i = 0; i < (long) n; ++i)
+      for (i = 0; i < (ptrdiff_t) n; ++i)
         {
           if (validate_point(EVAL_R(r, i), theta[i], phi[i], ew->rscratch, lnmax, w) != POTSYNTH_SUCCESS)
             return POTSYNTH_EDOM;
@@ -552,7 +552,7 @@ validate(const size_t n, const double * r, const double * theta, const double * 
       int bad = 0;
 
 #pragma omp parallel for private(i) schedule(static) num_threads(ew->nthreads) reduction(|:bad)
-      for (i = 0; i < (long) n; ++i)
+      for (i = 0; i < (ptrdiff_t) n; ++i)
         bad |= (validate_point(EVAL_R(r, i), theta[i], phi[i], NULL, lnmax, w) != POTSYNTH_SUCCESS);
 
       return bad ? POTSYNTH_EDOM : POTSYNTH_SUCCESS;
@@ -889,13 +889,14 @@ eval_fast(const size_t n, const double * r, const double * theta, const double *
       const long nblk = (long) ((nc + POTSYNTH_PAR_BLOCK - 1) / POTSYNTH_PAR_BLOCK);
       size_t i, k;
       long blk;
+      ptrdiff_t ip; /* a chunk holds up to UINT32_MAX points: more than a long on Windows */
 
       /* counting sort by grid block: the keys in parallel (each needs the window origin),
        * the counts and the order serially, so the order does not depend on the threads */
-#pragma omp parallel for private(blk) schedule(static) num_threads(ew->nthreads) if (nc >= POTSYNTH_PAR_MIN)
-      for (blk = 0; blk < (long) nc; ++blk)
+#pragma omp parallel for private(ip) schedule(static) num_threads(ew->nthreads) if (nc >= POTSYNTH_PAR_MIN)
+      for (ip = 0; ip < (ptrdiff_t) nc; ++ip)
         {
-          const size_t ii = (size_t) blk;
+          const size_t ii = (size_t) ip;
           size_t key;
 
           if (point_finite(EVAL_R(rc, ii), tc[ii], pc[ii]))

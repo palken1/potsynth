@@ -193,6 +193,59 @@ test_gfc_errors(void)
   test_gfc_write_model("", "gfc 0 0 1.0 0.0\nxyz 2 0 -4.8e-4 0.0\n");
   test_gfc_fail("unknown keyword", 0, POTSYNTH_EINVAL);
 
+  /* a file without a coefficient of its maximum degree is incomplete (cut short); it can
+   * still be read up to a degree that it has */
+  test_gfc_write_model("", "gfc 0 0 1.0 0.0\ngfc 2 0 -4.8e-4 0.0\n");
+  test_gfc_fail("no coefficient of the maximum degree", 0, POTSYNTH_EINVAL);
+  {
+    potsynth_gfc * g2;
+
+    test_last_error();
+    g2 = potsynth_gfc_read(TEST_GFC_FILE, 2);
+    ps_test(g2 == NULL || g2->lmax != 2, "gfc: incomplete file read up to a degree that it has");
+    potsynth_gfc_free(g2);
+  }
+
+  /* free text before begin_of_head may begin a line with a keyword: it is not the header.
+   * Without begin_of_head the same line is a header line, and invalid */
+  {
+    const char * head = "modelname X\nearth_gravity_constant 3.986e14\nradius 6378136.3\nmax_degree 2\n"
+                        "end_of_head ==========\ngfc 0 0 1.0 0.0\ngfc 2 0 -4.8e-4 0.0\n";
+    char buf[1024];
+    potsynth_gfc * gb;
+
+    snprintf(buf, sizeof(buf), "radius of the Earth as given below\nmax_degree unknown here\n"
+             "begin_of_head ========\n%s", head);
+    test_gfc_write(buf);
+    test_last_error();
+    gb = potsynth_gfc_read(TEST_GFC_FILE, 0);
+    ps_test(gb == NULL || gb->a != 6378136.3 || gb->lmax != 2, "gfc: free text before begin_of_head ignored");
+    potsynth_gfc_free(gb);
+
+    snprintf(buf, sizeof(buf), "radius of the Earth as given below\n%s", head);
+    test_gfc_write(buf);
+    test_gfc_fail("keyword with an invalid value in a header without begin_of_head", 0, POTSYNTH_EINVAL);
+  }
+
+  /* a decimal comma as the decimal character of the locale: read as in the C locale */
+  {
+    char saved[64];
+
+    if (test_comma_locale(saved, sizeof(saved)))
+      {
+        potsynth_gfc * gl;
+
+        test_gfc_write_model("", "gfc 0 0 1.0 0.0\ngfc 4 0 0.539965866638D-06 0.0\n");
+        test_last_error();
+        gl = potsynth_gfc_read(TEST_GFC_FILE, 0);
+        ps_test(gl == NULL || gl->GM != 0.3986004415e15 || gl->a != 0.63781363e7 ||
+                gl->coef[potsynth_idx(4L, 0L, 0L, 4L)] != 0.539965866638e-06,
+                "gfc: values do not depend on the locale");
+        potsynth_gfc_free(gl);
+        setlocale(LC_NUMERIC, saved);
+      }
+  }
+
   test_gfc_write_model("", c00);
   test_gfc_fail("lmax > max_degree", 5, POTSYNTH_EINVAL);
 

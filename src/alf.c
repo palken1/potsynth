@@ -294,8 +294,9 @@ potsynth_alf_column(const size_t m, const double * restrict x, const double * re
 
 /* a*b + c with one rounding where the hardware has fused multiply-add (fma() is
  * then one instruction), so that no sum depends on which products the compiler
- * contracts; without it nothing is contracted and a*b + c is used */
-#ifdef FP_FAST_FMA
+ * contracts; without it nothing is contracted and a*b + c is used. MSVC is left
+ * to /fp:contract: fma() is not known to become one instruction there */
+#if defined(POTSYNTH_HAVE_FMA) && !defined(_MSC_VER)
 #define ALF_FMA(a, b, c) fma((a), (b), (c))
 #else
 #define ALF_FMA(a, b, c) ((a) * (b) + (c))

@@ -107,7 +107,7 @@ test_robust(void)
 
   /* version and layout, and the threads of an evaluation workspace: same results for 1
    * thread, the model's, and more than the model was set up with */
-  ps_test(strcmp(potsynth_version(), "0.1.0") != 0, "robust: version string");
+  ps_test(strcmp(potsynth_version(), TEST_PROJECT_VERSION) != 0, "robust: version string");
   ps_test_int(potsynth_abi(), POTSYNTH_ABI, "robust: ABI of the library and the headers");
   params.nthreads = 2;
   w = potsynth_mag_alloc(1, L, L, gh, a, rmin, rmax, POTSYNTH_MAG_B, &params);
@@ -150,6 +150,15 @@ test_robust(void)
   ps_test_int(test_last_error(), POTSYNTH_EINVAL, "robust: sigma 0.6 error code");
   params.sigma = 0.9;
   ps_test(potsynth_mag_alloc(1, L, L, gh, a, rmin, rmax, POTSYNTH_MAG_B, &params) != NULL, "robust: sigma 0.9 rejected");
+  /* nor is a sigma that is not a number, or beyond the largest accepted (the grid size is
+   * computed from it) */
+  params.sigma = NAN;
+  ps_test(potsynth_mag_alloc(1, L, L, gh, a, rmin, rmax, POTSYNTH_MAG_B, &params) != NULL, "robust: sigma NaN rejected");
+  params.sigma = HUGE_VAL;
+  ps_test(potsynth_mag_alloc(1, L, L, gh, a, rmin, rmax, POTSYNTH_MAG_B, &params) != NULL, "robust: sigma inf rejected");
+  params.sigma = 1.0e6;
+  ps_test(potsynth_mag_alloc(1, L, L, gh, a, rmin, rmax, POTSYNTH_MAG_B, &params) != NULL, "robust: sigma 1e6 rejected");
+  ps_test_int(test_last_error(), POTSYNTH_EINVAL, "robust: sigma out of range error code");
   test_last_error();
   params.sigma = 1.0;
   w = potsynth_mag_alloc(1, L, L, gh, a, rmin, rmax, POTSYNTH_MAG_B, &params);

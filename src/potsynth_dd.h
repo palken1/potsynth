@@ -28,13 +28,10 @@
 
 #include <math.h>
 
+#include "potsynth_internal.h" /* POTSYNTH_HAVE_FMA: the target has an fma instruction */
+
 #ifdef __FAST_MATH__
 #error "potsynth_dd.h: the error-free transformations do not survive -ffast-math"
-#endif
-
-/* the target has an fma instruction (macOS does not define FP_FAST_FMA) */
-#if defined(FP_FAST_FMA) || defined(__FP_FAST_FMA) || defined(__FMA__) || defined(__ARM_FEATURE_FMA)
-#define POTSYNTH_DD_FMA 1
 #endif
 
 typedef struct
@@ -46,7 +43,7 @@ typedef struct
 static inline double
 dd_prod(const double a, const double b)
 {
-#ifdef POTSYNTH_DD_FMA
+#ifdef POTSYNTH_HAVE_FMA
   return fma(a, b, 0.0);
 #else
   return a * b;
@@ -81,7 +78,7 @@ static inline dd
 dd_two_prod(const double a, const double b)
 {
   const double p = dd_prod(a, b);
-#ifdef POTSYNTH_DD_FMA
+#ifdef POTSYNTH_HAVE_FMA
   dd r = { p, fma(a, b, -p) };
 #else
   const double ca = 134217729.0 * a, cb = 134217729.0 * b;   /* 2^27 + 1 */

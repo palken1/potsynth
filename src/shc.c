@@ -57,12 +57,13 @@ potsynth_shc_read(const char * filename, const size_t lmax)
 {
   char line[POTSYNTH_SHC_LINE];
   char msg[POTSYNTH_SHC_LINE + 128];
+  char num[64]; /* one number of a line */
   potsynth_shc * shc;
   unsigned char * seen;
   size_t lineno = 0, nread = 0, nlm;
   long hdr[5];
   FILE * fp;
-  int nh, status;
+  int nh, status, rderr;
 
   fp = fopen(filename, "r");
   if (fp == NULL)
@@ -88,8 +89,9 @@ potsynth_shc_read(const char * filename, const size_t lmax)
                filename, lineno);
       POTSYNTH_ERROR_NULL (msg, POTSYNTH_EINVAL);
     }
-  else if ((long) lmax > hdr[1] || (lmax > 0 && (long) lmax < hdr[0]))
+  else if (lmax > (size_t) hdr[1] || (lmax > 0 && lmax < (size_t) hdr[0]))
     {
+      /* compared as size_t: long is 32 bits on Windows */
       fclose(fp);
       snprintf(msg, sizeof(msg), "%s: requested lmax = %zu outside the degrees %ld..%ld of the file",
                filename, lmax, hdr[0], hdr[1]);
@@ -132,9 +134,11 @@ potsynth_shc_read(const char * filename, const size_t lmax)
       POTSYNTH_ERROR_NULL ("unable to allocate SHC coefficients", POTSYNTH_ENOMEM);
     }
 
-  /* epoch line */
+  /* epoch line; numbers are read as tokens by potsynth_parse_double(), which does not
+   * depend on the locale as "%lf" does */
   status = shc_read_line(fp, line, &lineno);
-  if (status || sscanf(line, "%lf", &(shc->epoch)) != 1 || !isfinite(shc->epoch))
+  if (status || sscanf(line, "%63s", num) != 1 || potsynth_parse_double(num, &(shc->epoch)) ||
+      !isfinite(shc->epoch))
     {
       fclose(fp);
       free(seen);
@@ -147,14 +151,16 @@ potsynth_shc_read(const char * filename, const size_t lmax)
   while ((status = shc_read_line(fp, line, &lineno)) == 0)
     {
       long l, m;
-      double value;
+      double value = 0.0;
       char extra;
-      int c = sscanf(line, "%ld %ld %lf %c", &l, &m, &value, &extra);
+      int c = sscanf(line, "%ld %ld %63s %c", &l, &m, num, &extra);
       size_t idx;
       const char * err = NULL;
 
-      if (c != 3)
-        err = (c == 4) ? "unexpected extra column" : "expected 'l m value'";
+      if (c == 4)
+        err = "unexpected extra column";
+      else if (c != 3 || potsynth_parse_double(num, &value))
+        err = "expected 'l m value'";
       else if (l < (long) shc->lmin || l > hdr[1] || labs(m) > l)
         err = "degree/order outside the range of the header";
       else if (!isfinite(value))
@@ -188,6 +194,7 @@ potsynth_shc_read(const char * filename, const size_t lmax)
         }
     }
 
+  rderr = ferror(fp); /* the loop ends at the end of the file or at a read error */
   fclose(fp);
   free(seen);
 
@@ -195,6 +202,12 @@ potsynth_shc_read(const char * filename, const size_t lmax)
     {
       potsynth_shc_free(shc);
       snprintf(msg, sizeof(msg), "%s:%zu: line too long", filename, lineno);
+      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EINVAL);
+    }
+  else if (rderr)
+    {
+      potsynth_shc_free(shc);
+      snprintf(msg, sizeof(msg), "%s: read error after line %zu", filename, lineno);
       POTSYNTH_ERROR_NULL (msg, POTSYNTH_EINVAL);
     }
   else if (nread != nlm)
@@ -225,6 +238,7 @@ potsynth_mag_alloc_shc()
 model (quantities as for potsynth_mag_alloc())
 
 Inputs: filename   - SHC file
+        lmax       - maximum degree (truncation), or 0 for all degrees of the file
         a          - reference radius (km), usually 6371.2
         rmin       - minimum radius of evaluation points (km), fast method
         rmax       - maximum radius of evaluation points (km), fast method

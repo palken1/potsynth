@@ -153,6 +153,20 @@ test_geodesy(void)
             "geodesy: GM < 0 rejected");
     test_last_error();
 
+    /* a NULL ellipsoid is an error, not a crash */
+    {
+      double lat = 0.5, hgt = 0.0, rr, tt, gam, Cz[3];
+
+      ps_test_int(potsynth_geodetic2geocentric(1, &lat, &hgt, NULL, &rr, &tt), POTSYNTH_EINVAL,
+                  "geodesy: NULL ellipsoid (geodetic2geocentric)");
+      ps_test_int(potsynth_normal_zonals(NULL, 2, Cz), POTSYNTH_EINVAL, "geodesy: NULL ellipsoid (normal_zonals)");
+      ps_test_int(potsynth_grav_subtract_normal(0, L, L, coef, GM, a, NULL), POTSYNTH_EINVAL,
+                  "geodesy: NULL ellipsoid (subtract_normal)");
+      ps_test_int(potsynth_normal_gravity(1, &lat, NULL, &gam), POTSYNTH_EINVAL,
+                  "geodesy: NULL ellipsoid (normal_gravity)");
+      test_last_error();
+    }
+
     free(coef);
     free(c0);
     free(c2);

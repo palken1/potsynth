@@ -105,6 +105,11 @@ potsynth_vsh_alloc(const size_t lmin, const size_t lmax, const size_t mmax, cons
     {
       POTSYNTH_ERROR_NULL ("degrees and orders must satisfy lmin <= lmax, mmax <= lmax", POTSYNTH_EINVAL);
     }
+  else if (lmax > POTSYNTH_LMAX)
+    {
+      /* before anything is sized by lmax, as in the other front-ends */
+      POTSYNTH_ERROR_NULL ("lmax exceeds POTSYNTH_LMAX", POTSYNTH_EUNSUP);
+    }
   else if (nexp == 0 || nrad == 0)
     {
       POTSYNTH_ERROR_NULL ("number of fields and of radial functions must be positive", POTSYNTH_EINVAL);

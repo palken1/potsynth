@@ -42,7 +42,6 @@
 static int gfc_read_line(FILE * fp, char * line, size_t * lineno);
 static const char * gfc_token(const char * p, char * tok);
 static int gfc_strieq(const char * a, const char * b);
-static int gfc_double(const char * tok, double * x);
 static double gfc_unnorm_factor(const size_t l, const size_t m);
 
 /*
@@ -62,6 +61,11 @@ potsynth_grav_alloc()
 
 2) The coefficients are used as given: the tide system is reported in
 gfc->tide_system but not converted
+
+3) Coefficients absent from the file are zero (many models omit degrees 0 and
+1), so a file cut short cannot be told from a complete one in general. At
+least one coefficient of degree lmax or above must be present: this catches a
+degree-ordered file that was cut short
 */
 
 potsynth_gfc *
@@ -72,11 +76,12 @@ potsynth_gfc_read(const char * filename, const size_t lmax)
   char msg[POTSYNTH_GFC_LINE + 256];
   potsynth_gfc * gfc;
   unsigned char * seen;
-  size_t lineno = 0, nlm;
-  long max_degree = -1;
+  size_t lineno = 0, hdr_errline = 0, nlm;
+  long max_degree = -1, lseen = -1;
   double GM = -1.0, a = -1.0;
-  int unnormalized = 0, end_of_head = 0, status;
+  int unnormalized = 0, end_of_head = 0, status, rderr;
   char modelname[128] = "", tide_system[64] = "unknown";
+  const char * hdr_err = NULL;
   FILE * fp;
 
   fp = fopen(filename, "r");
@@ -98,6 +103,18 @@ potsynth_gfc_read(const char * filename, const size_t lmax)
           end_of_head = 1;
           break;
         }
+      else if (gfc_strieq(tok, "begin_of_head"))
+        {
+          /* the header proper starts here: forget what the free text before it gave,
+           * where a line may begin with a keyword by chance */
+          GM = a = -1.0;
+          max_degree = -1;
+          unnormalized = 0;
+          modelname[0] = '\0';
+          snprintf(tide_system, sizeof(tide_system), "unknown");
+          hdr_err = NULL;
+          continue;
+        }
 
       gfc_token(p, val);
 
@@ -112,12 +129,12 @@ potsynth_gfc_read(const char * filename, const size_t lmax)
         }
       else if (gfc_strieq(tok, "earth_gravity_constant"))
         {
-          if (gfc_double(val, &GM) || !(GM > 0.0) || !isfinite(GM))
+          if (potsynth_parse_double(val, &GM) || !(GM > 0.0) || !isfinite(GM))
             err = "invalid earth_gravity_constant";
         }
       else if (gfc_strieq(tok, "radius"))
         {
-          if (gfc_double(val, &a) || !(a > 0.0) || !isfinite(a))
+          if (potsynth_parse_double(val, &a) || !(a > 0.0) || !isfinite(a))
             err = "invalid radius";
         }
       else if (gfc_strieq(tok, "max_degree"))
@@ -140,11 +157,11 @@ potsynth_gfc_read(const char * filename, const size_t lmax)
           snprintf(tide_system, sizeof(tide_system), "%.63s", val);
         }
 
-      if (err != NULL)
+      /* reported after the header is read: a begin_of_head line cancels it */
+      if (err != NULL && hdr_err == NULL)
         {
-          fclose(fp);
-          snprintf(msg, sizeof(msg), "%s:%zu: %s", filename, lineno, err);
-          POTSYNTH_ERROR_NULL (msg, POTSYNTH_EINVAL);
+          hdr_err = err;
+          hdr_errline = lineno;
         }
     }
 
@@ -155,6 +172,12 @@ potsynth_gfc_read(const char * filename, const size_t lmax)
                (status > 0) ? "line too long in header" : "end_of_head not found");
       POTSYNTH_ERROR_NULL (msg, POTSYNTH_EINVAL);
     }
+  else if (hdr_err != NULL)
+    {
+      fclose(fp);
+      snprintf(msg, sizeof(msg), "%s:%zu: %s", filename, hdr_errline, hdr_err);
+      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EINVAL);
+    }
   else if (GM < 0.0 || a < 0.0 || max_degree < 0)
     {
       fclose(fp);
@@ -162,8 +185,9 @@ potsynth_gfc_read(const char * filename, const size_t lmax)
                filename);
       POTSYNTH_ERROR_NULL (msg, POTSYNTH_EINVAL);
     }
-  else if ((long) lmax > max_degree)
+  else if (lmax > (size_t) max_degree)
     {
+      /* compared as size_t: long is 32 bits on Windows */
       fclose(fp);
       snprintf(msg, sizeof(msg), "%s: requested lmax = %zu exceeds max_degree = %ld",
                filename, lmax, max_degree);
@@ -242,11 +266,15 @@ potsynth_gfc_read(const char * filename, const size_t lmax)
 
           if (*tl == '\0' || *end1 != '\0' || *tm == '\0' || *end2 != '\0')
             err = "expected 'gfc l m C S'";
-          else if (gfc_double(tc, &C) || gfc_double(ts, &S) || !isfinite(C) || !isfinite(S))
+          else if (potsynth_parse_double(tc, &C) || potsynth_parse_double(ts, &S) ||
+                   !isfinite(C) || !isfinite(S))
             err = "invalid coefficient";
           else if (l < 0 || l > max_degree || m < 0 || m > l)
             err = "degree/order outside 0 <= m <= l <= max_degree";
         }
+
+      if (err == NULL && l > lseen)
+        lseen = l;
 
       if (err == NULL && l <= (long) gfc->lmax)
         {
@@ -281,6 +309,7 @@ potsynth_gfc_read(const char * filename, const size_t lmax)
         }
     }
 
+  rderr = ferror(fp); /* the loop ends at the end of the file or at a read error */
   fclose(fp);
   free(seen);
 
@@ -288,6 +317,21 @@ potsynth_gfc_read(const char * filename, const size_t lmax)
     {
       potsynth_gfc_free(gfc);
       snprintf(msg, sizeof(msg), "%s:%zu: line too long", filename, lineno);
+      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EINVAL);
+    }
+  else if (rderr)
+    {
+      potsynth_gfc_free(gfc);
+      snprintf(msg, sizeof(msg), "%s: read error after line %zu", filename, lineno);
+      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EINVAL);
+    }
+  else if (lseen < (long) gfc->lmax)
+    {
+      const size_t want = gfc->lmax;
+
+      potsynth_gfc_free(gfc);
+      snprintf(msg, sizeof(msg), "%s: no coefficient of degree %zu or above (largest degree found: %ld): "
+               "the file is incomplete, or its max_degree is wrong", filename, want, lseen);
       POTSYNTH_ERROR_NULL (msg, POTSYNTH_EINVAL);
     }
 
@@ -424,33 +468,6 @@ gfc_strieq(const char * a, const char * b)
     }
 
   return (*a == '\0' && *b == '\0');
-}
-
-/*
-gfc_double()
-  Convert a token to double, accepting Fortran exponents (D or d)
-
-Return: 0 on success, 1 if the token is not a number
-*/
-
-static int
-gfc_double(const char * tok, double * x)
-{
-  char buf[POTSYNTH_GFC_TOKEN];
-  char * end;
-  size_t i;
-
-  for (i = 0; tok[i] != '\0' && i < POTSYNTH_GFC_TOKEN - 1; ++i)
-    buf[i] = (tok[i] == 'D' || tok[i] == 'd') ? 'e' : tok[i];
-
-  buf[i] = '\0';
-
-  if (buf[0] == '\0')
-    return 1;
-
-  *x = strtod(buf, &end);
-
-  return (*end != '\0');
 }
 
 /*

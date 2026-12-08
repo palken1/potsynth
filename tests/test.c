@@ -38,6 +38,7 @@
 #include <math.h>
 #include <float.h>
 #include <stdint.h>
+#include <locale.h>
 
 #ifdef HAVE_PTHREADS
 #include <pthread.h>

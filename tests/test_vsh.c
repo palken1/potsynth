@@ -524,6 +524,11 @@ test_vsh_errors(void)
                              &params) != NULL,
           "vsh: nexp = 0 rejected");
   ps_test_int(test_last_error(), POTSYNTH_EINVAL, "vsh: nexp = 0 error code");
+  /* refused before anything is sized by lmax (the coefficients are not read) */
+  ps_test(potsynth_vsh_alloc(1, POTSYNTH_LMAX + 1, POTSYNTH_LMAX + 1, 1, a, a, a, POTSYNTH_VSH_NORM_FULL, 0.0, 0.0,
+                             NULL, POTSYNTH_VSH_V, &params) != NULL,
+          "vsh: lmax above POTSYNTH_LMAX rejected");
+  ps_test_int(test_last_error(), POTSYNTH_EUNSUP, "vsh: lmax above POTSYNTH_LMAX error code");
   ps_test(potsynth_vsh_alloc(1, L, L, 1, NULL, NULL, NULL, POTSYNTH_VSH_NORM_FULL, 0.0, 0.0, NULL,
                              POTSYNTH_VSH_V, &params) != NULL,
           "vsh: no coefficients rejected");

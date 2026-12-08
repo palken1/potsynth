@@ -327,11 +327,12 @@ potsynth_alloc_setp(const size_t lmin, const size_t lmax, const size_t mmax,
     {
       POTSYNTH_ERROR_NULL ("reference radius must be positive", POTSYNTH_EINVAL);
     }
-  else if (!(p.eps > 0.0) || p.sigma < 0.0 || (p.sigma > 0.0 && p.sigma < 1.0) || p.w < 0 ||
-           p.rank_tol < 0.0 || p.nthreads < 0)
+  else if (!(p.eps > 0.0) || !isfinite(p.eps) || !(p.sigma >= 0.0) || (p.sigma > 0.0 && p.sigma < 1.0) ||
+           p.sigma > POTSYNTH_SIGMA_MAX || p.w < 0 || !(p.rank_tol >= 0.0) || p.nthreads < 0)
     {
-      /* sigma below 1 would put the spectrum beyond the grid rows */
-      POTSYNTH_ERROR_NULL ("invalid parameters", POTSYNTH_EINVAL);
+      /* sigma below 1 would put the spectrum beyond the grid rows; the upper limit keeps
+       * the grid size computable (NaN fails the comparisons written with !) */
+      POTSYNTH_ERROR_NULL ("invalid parameters (eps, sigma, w, rank_tol or nthreads)", POTSYNTH_EINVAL);
     }
   else if (p.method != POTSYNTH_METHOD_AUTO && p.method != POTSYNTH_METHOD_FAST &&
            p.method != POTSYNTH_METHOD_DIRECT)

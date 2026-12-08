@@ -128,6 +128,16 @@ The error codes are:
    the accuracy the set-up supports (the default handler prints it as a warning). The
    same information is in ``tol_status`` and ``eps_claim`` of :c:struct:`potsynth_info`.
 
+.. c:macro:: POTSYNTH_TOL_RADIAL
+
+   Bit of ``tol_status`` of :c:struct:`potsynth_info`: the bound of the error of the
+   radial basis, ``err_radial``, is above the tolerance of the radial step.
+
+.. c:macro:: POTSYNTH_TOL_CHECK
+
+   Bit of ``tol_status`` of :c:struct:`potsynth_info`: the error of the check after
+   set-up, ``err_check``, is above ``eps``.
+
 Coefficient layout
 ==================
 
@@ -184,8 +194,8 @@ Parameters
 
    .. c:member:: double sigma
 
-      Oversampling factor of the grid; 0 selects the default, 2. Values below 1 are
-      rejected.
+      Oversampling factor of the grid; 0 selects the default, 2. Values below 1 or above
+      64, and values that are not finite, are rejected.
 
    .. c:member:: int w
 
@@ -445,10 +455,14 @@ file has a header ending with a line ``end_of_head``, and one line
 - ``modelname``, ``tide_system`` and ``product_type`` (which must be ``gravity_field``
   if present).
 
-Other header lines are ignored. Numbers may use Fortran exponents (``1.0D-09``).
-Coefficients absent from the file are zero: many models omit degrees 0 and 1. Files with
-time-variable terms (``gfct``, ``trnd``, ``dot``, ``acos``, ``asin``) give
-:c:macro:`POTSYNTH_EUNSUP`.
+Other header lines are ignored, and so is everything before a line ``begin_of_head``, if
+the file has one. Numbers may use Fortran exponents (``1.0D-09``); they are read with a
+decimal point whatever the locale of the program. Coefficients absent from the file are
+zero: many models omit degrees 0 and 1. A file cut short therefore cannot be told from a
+complete one in general, but at least one coefficient of the degree read (``max_degree``,
+or the truncation degree) or above must be present, which catches a degree-ordered file
+that was cut short. Files with time-variable terms (``gfct``, ``trnd``, ``dot``,
+``acos``, ``asin``) give :c:macro:`POTSYNTH_EUNSUP`.
 
 .. c:struct:: potsynth_gfc
 
@@ -770,7 +784,7 @@ coefficients first where possible.
    ``(POTSYNTH_THETA_S2A, dphi = 0)`` and ``(POTSYNTH_THETA_S2B, dphi = 1)``, the two
    operators of a horizontal tensor. Other combinations give
    :c:macro:`POTSYNTH_EINVAL`. The outputs of a component must have the same radial
-   power. :c:member:`potsynth_info.ncomp` is the number of components of a model.
+   power. ``ncomp`` of :c:struct:`potsynth_info` is the number of components of a model.
 
    For example, the horizontal components of
    :math:`\sum_{lm} b_{lm}\boldsymbol{\Psi}_{lm} + c_{lm}\boldsymbol{\Phi}_{lm}` with the
@@ -1101,7 +1115,7 @@ a file after its set-up and read instead of being set up again.
 
    Writes a model of the fast method: the grid, the radial basis, the window and the
    output map. The file is about as large as the grid
-   (:c:member:`potsynth_info.grid_bytes`). Models of the direct method are not written
+   (``grid_bytes`` of :c:struct:`potsynth_info`). Models of the direct method are not written
    (:c:macro:`POTSYNTH_EUNSUP`); their set-up is cheap.
 
 .. c:function:: potsynth_workspace * potsynth_read(const char * filename, const potsynth_radial * radial, const int nthreads)

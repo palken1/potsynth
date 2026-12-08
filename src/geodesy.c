@@ -65,13 +65,15 @@ int
 potsynth_geodetic2geocentric(const size_t n, const double * lat, const double * h,
                              const potsynth_ellipsoid * ell, double * r, double * theta)
 {
-  const double e2 = ell->f * (2.0 - ell->f);
+  double e2;
   size_t i;
 
   if (geodesy_check(ell))
     {
       POTSYNTH_ERROR ("invalid ellipsoid", POTSYNTH_EINVAL);
     }
+
+  e2 = ell->f * (2.0 - ell->f); /* after the check: ell may be NULL */
 
   for (i = 0; i < n; ++i)
     {
@@ -108,8 +110,7 @@ Notes:
 int
 potsynth_normal_zonals(const potsynth_ellipsoid * ell, const size_t lmax, double * C)
 {
-  const double e2 = ell->f * (2.0 - ell->f);
-  double J2, ge, gp, e2n = 1.0;
+  double e2, J2, ge, gp, e2n = 1.0;
   size_t l, k;
 
   if (geodesy_check(ell))
@@ -117,6 +118,7 @@ potsynth_normal_zonals(const potsynth_ellipsoid * ell, const size_t lmax, double
       POTSYNTH_ERROR ("invalid ellipsoid", POTSYNTH_EINVAL);
     }
 
+  e2 = ell->f * (2.0 - ell->f);
   geodesy_derived(ell, &J2, &ge, &gp);
 
   for (l = 0; l <= lmax; ++l)
@@ -170,8 +172,7 @@ potsynth_grav_subtract_normal(const size_t lmin, const size_t lmax, const size_t
 {
   double C[POTSYNTH_NORMAL_LMAX + 1];
   const size_t L = (lmax < POTSYNTH_NORMAL_LMAX) ? lmax : POTSYNTH_NORMAL_LMAX;
-  const double q = ell->a / a;
-  double ql = 1.0;
+  double q, ql = 1.0;
   size_t l;
   int status;
 
@@ -180,9 +181,11 @@ potsynth_grav_subtract_normal(const size_t lmin, const size_t lmax, const size_t
       POTSYNTH_ERROR ("invalid model parameters", POTSYNTH_EINVAL);
     }
 
-  status = potsynth_normal_zonals(ell, L, C);
+  status = potsynth_normal_zonals(ell, L, C); /* checks the ellipsoid */
   if (status)
     return status;
+
+  q = ell->a / a;
 
   for (l = 0; l <= L; ++l)
     {
@@ -218,8 +221,7 @@ int
 potsynth_normal_gravity(const size_t n, const double * lat, const potsynth_ellipsoid * ell,
                         double * gamma)
 {
-  const double a = ell->a, b = ell->a * (1.0 - ell->f);
-  double J2, ge, gp;
+  double a, b, J2, ge, gp;
   size_t i;
 
   if (geodesy_check(ell))
@@ -227,6 +229,8 @@ potsynth_normal_gravity(const size_t n, const double * lat, const potsynth_ellip
       POTSYNTH_ERROR ("invalid ellipsoid", POTSYNTH_EINVAL);
     }
 
+  a = ell->a;
+  b = ell->a * (1.0 - ell->f);
   geodesy_derived(ell, &J2, &ge, &gp);
 
   for (i = 0; i < n; ++i)

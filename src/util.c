@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <locale.h>
 
 #ifdef _WIN32
 #include <malloc.h>
@@ -188,6 +189,63 @@ potsynth_sincos_m(const size_t m, const double phi, double * c, double * s)
 
   *s = sh + lo * ch;
   *c = ch - lo * sh;
+}
+
+/*
+potsynth_parse_double()
+  Convert a token of a text file to double, whatever the locale of the
+program: the decimal point of the token is '.', and Fortran exponents (D or d)
+are accepted
+
+Inputs: tok - token (null-terminated, without white space)
+        x   - (output) value
+
+Return: 0 on success, 1 if the token is not a number
+
+Notes:
+1) strtod() expects the decimal point of the current locale (LC_NUMERIC),
+which a host program may have set to a comma. The point of the token is
+replaced by the locale's, and a token that contains the locale's own decimal
+character is not a number (so that "1,5" is refused in every locale)
+
+2) In the C locale the value is that of strtod() of the token
+*/
+
+int
+potsynth_parse_double(const char * tok, double * x)
+{
+  char buf[128];
+  const struct lconv * lc = localeconv();
+  const char * dp = (lc != NULL && lc->decimal_point != NULL && lc->decimal_point[0] != '\0') ?
+                    lc->decimal_point : ".";
+  const size_t ndp = strlen(dp);
+  char * end;
+  size_t i, n = 0;
+
+  if (tok[0] == '\0' || (strcmp(dp, ".") != 0 && strstr(tok, dp) != NULL))
+    return 1;
+
+  for (i = 0; tok[i] != '\0'; ++i)
+    {
+      if (n + ndp >= sizeof(buf))
+        return 1;
+
+      if (tok[i] == '.')
+        {
+          memcpy(buf + n, dp, ndp);
+          n += ndp;
+        }
+      else
+        {
+          buf[n++] = (tok[i] == 'D' || tok[i] == 'd') ? 'e' : tok[i];
+        }
+    }
+
+  buf[n] = '\0';
+
+  *x = strtod(buf, &end);
+
+  return (*end != '\0');
 }
 
 /*
