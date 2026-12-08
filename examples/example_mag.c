@@ -11,7 +11,9 @@
  * core field plus a flat lithospheric spectrum up to degree 185, similar in
  * size to CHAOS).
  *
- * Build: cc -O2 example_mag.c -lpotsynth -lm -o example_mag
+ * Build: cc -O2 example_mag.c $(pkg-config --cflags --libs potsynth) -o example_mag
+ * (for a static library use pkg-config --static --libs: it adds the C++ runtime and
+ * OpenMP; see the installation chapter of the documentation)
  *
  * Copyright (C) 2026 Patrick Alken and Johnathan Burchill, BSD 3-Clause License
  */
@@ -53,20 +55,19 @@ h_l^m at potsynth_idx(l,-m,lmin,mmax)
 
 Inputs: lmax - maximum SH degree
 
-Return: model, free with potsynth_shc_free()
+Return: coefficient vector for degrees 1 to lmax (lmin = 1, mmax = lmax), of
+length potsynth_nlm(1, lmax, lmax); free it with free()
+
+Notes:
+1) A model needs only its degrees and this vector: potsynth_shc is what the SHC
+reader returns, and is allocated and freed by the library
 */
 
-static potsynth_shc *
+static double *
 synthetic_model(const size_t lmax)
 {
-  potsynth_shc * shc = malloc(sizeof(potsynth_shc));
+  double * gh = malloc(potsynth_nlm(1, lmax, lmax) * sizeof(double));
   size_t l, m;
-
-  shc->lmin = 1;
-  shc->lmax = lmax;
-  shc->mmax = lmax;
-  shc->epoch = 2015.0;
-  shc->gh = malloc(potsynth_nlm(1, lmax, lmax) * sizeof(double));
 
   for (l = 1; l <= lmax; ++l)
     {
@@ -76,15 +77,15 @@ synthetic_model(const size_t lmax)
 
       for (m = 0; m <= l; ++m)
         {
-          shc->gh[potsynth_idx((long) l, (long) m, 1L, (long) lmax)] = sd * (2.0 * uniform() - 1.0);
+          gh[potsynth_idx((long) l, (long) m, 1L, (long) lmax)] = sd * (2.0 * uniform() - 1.0);
           if (m > 0)
-            shc->gh[potsynth_idx((long) l, -(long) m, 1L, (long) lmax)] = sd * (2.0 * uniform() - 1.0);
+            gh[potsynth_idx((long) l, -(long) m, 1L, (long) lmax)] = sd * (2.0 * uniform() - 1.0);
         }
     }
 
-  shc->gh[potsynth_idx(1L, 0L, 1L, (long) lmax)] = -29400.0;
+  gh[potsynth_idx(1L, 0L, 1L, (long) lmax)] = -29400.0;
 
-  return shc;
+  return gh;
 }
 
 int
@@ -101,7 +102,9 @@ main(int argc, char * argv[])
   double * B = malloc(3 * n * sizeof(double));
   double * Bd = malloc(3 * ndirect * sizeof(double));
   potsynth_parameters params = potsynth_default_parameters();
-  potsynth_shc * shc;
+  potsynth_shc * shc = NULL;                     /* model read from a file, if any */
+  size_t lmin, lmax;                             /* degrees of the model */
+  double * gh;                                   /* its Gauss coefficients (nT) */
   potsynth_workspace * w, * wd;
   potsynth_eval_workspace * ew, * ewd;
   potsynth_info info;
@@ -116,13 +119,17 @@ main(int argc, char * argv[])
       if (shc == NULL)
         exit(1); /* reported by the error handler */
 
-      fprintf(stderr, "model:       %s, degrees %zu-%zu, epoch %g\n", argv[1], shc->lmin, shc->lmax,
-              shc->epoch);
+      lmin = shc->lmin;
+      lmax = shc->lmax;
+      gh = shc->gh;
+      fprintf(stderr, "model:       %s, degrees %zu-%zu, epoch %g\n", argv[1], lmin, lmax, shc->epoch);
     }
   else
     {
-      shc = synthetic_model(185);
-      fprintf(stderr, "model:       synthetic, degrees 1-%zu\n", shc->lmax);
+      lmin = 1;
+      lmax = 185;
+      gh = synthetic_model(lmax);
+      fprintf(stderr, "model:       synthetic, degrees 1-%zu\n", lmax);
     }
 
   /* 2. evaluation points: random in the 250-800 km shell, colatitude in [0,pi] */
@@ -137,7 +144,7 @@ main(int argc, char * argv[])
   params.eps = 1.0e-10; /* requested relative accuracy */
 
   t0 = now();
-  w = potsynth_mag_alloc(shc->lmin, shc->lmax, shc->mmax, shc->gh, a, rmin, rmax, POTSYNTH_MAG_B, &params);
+  w = potsynth_mag_alloc(lmin, lmax, lmax, gh, a, rmin, rmax, POTSYNTH_MAG_B, &params);
   if (w == NULL)
     exit(1);
 
@@ -160,7 +167,7 @@ main(int argc, char * argv[])
 
   /* 5. compare the first points with the direct sum */
   params.method = POTSYNTH_METHOD_DIRECT;
-  wd = potsynth_mag_alloc(shc->lmin, shc->lmax, shc->mmax, shc->gh, a, rmin, rmax, POTSYNTH_MAG_B, &params);
+  wd = potsynth_mag_alloc(lmin, lmax, lmax, gh, a, rmin, rmax, POTSYNTH_MAG_B, &params);
   ewd = potsynth_eval_alloc(0, wd);
   potsynth_eval(ndirect, r, theta, phi, Bd, ewd);
 
@@ -190,7 +197,10 @@ main(int argc, char * argv[])
   potsynth_free(wd);
   potsynth_eval_free(ew);
   potsynth_free(w);
-  potsynth_shc_free(shc);
+  if (shc != NULL)
+    potsynth_shc_free(shc); /* frees gh too */
+  else
+    free(gh);
   free(r);
   free(theta);
   free(phi);

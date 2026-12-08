@@ -318,7 +318,7 @@ Generic models
       powers of :math:`a/r`, or ``None``. With radial functions a term's ``set`` is the
       first of ``radial.n`` consecutive sets, one for each function, and ``a`` and
       ``rpow`` are not used
-   :param rmin, rmax: radius range of the points; with radial functions by default
+   :param rmin,rmax: radius range of the points; with radial functions by default
       theirs
    :param names: names of the outputs (by default ``"f0"``, ``"f1"``, ...), as
       ``model.outputs``
@@ -374,7 +374,7 @@ Vector fields
       sphere; divide by :math:`r`), as a list or a comma-separated string
    :param radial: radial functions (a :py:class:`Radial`), or ``None`` for fields on
       the sphere
-   :param rmin, rmax: radius range of the points; by default that of ``radial``
+   :param rmin,rmax: radius range of the points; by default that of ``radial``
    :param options: see :ref:`python-options`; ``eps`` is relative to the largest
       magnitude of each component of each field (:math:`V_r`; the horizontal vector;
       the divergence; the curl)
@@ -420,7 +420,7 @@ degree. A :py:class:`VshModel` takes its radial functions from the caller (see
    :param func: the functions, as a Python function or a compiled function (below)
    :param params: for a compiled function, what it receives as ``params``: ``None``, an
       integer address, a ctypes pointer or structure, or a NumPy array (its data)
-   :param rmin, rmax: range of radii in which the functions are defined; the default
+   :param rmin,rmax: range of radii in which the functions are defined; the default
       radius range of a model that uses them
 
    ``func=None`` with ``n = 1`` means no radial dependence: fields on the sphere, for

@@ -11,14 +11,15 @@
  * truncated at degree lmax. Without an argument, a synthetic Earth-like model
  * up to degree 360 is used.
  *
- * Build: cc -O2 example_grav.c -lpotsynth -lm -o example_grav
+ * Build: cc -O2 example_grav.c $(pkg-config --cflags --libs potsynth) -o example_grav
+ * (for a static library use pkg-config --static --libs: it adds the C++ runtime and
+ * OpenMP; see the installation chapter of the documentation)
  *
  * Copyright (C) 2026 Patrick Alken and Johnathan Burchill, BSD 3-Clause License
  */
 
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 #include <math.h>
 #include <time.h>
 
@@ -54,23 +55,20 @@ and S_lm at potsynth_idx(l,-m,0,lmax)
 
 Inputs: lmax - maximum SH degree
 
-Return: model, free with potsynth_gfc_free()
+Return: coefficient vector for degrees 0 to lmax (lmin = 0, mmax = lmax), of
+length potsynth_nlm(0, lmax, lmax); free it with free()
+
+Notes:
+1) A model needs only its degrees, GM, the reference radius and this vector:
+potsynth_gfc is what the .gfc reader returns, and is allocated and freed by the
+library
 */
 
-static potsynth_gfc *
+static double *
 synthetic_model(const size_t lmax)
 {
-  potsynth_gfc * gfc = calloc(1, sizeof(potsynth_gfc));
+  double * coef = calloc(potsynth_nlm(0, lmax, lmax), sizeof(double));
   size_t l, m;
-
-  gfc->lmin = 0;
-  gfc->lmax = lmax;
-  gfc->mmax = lmax;
-  gfc->GM = 3.986004415e14;
-  gfc->a = 6378136.3;
-  strcpy(gfc->modelname, "synthetic");
-  strcpy(gfc->tide_system, "unknown");
-  gfc->coef = calloc(potsynth_nlm(0, lmax, lmax), sizeof(double));
 
   for (l = 2; l <= lmax; ++l)
     {
@@ -78,16 +76,16 @@ synthetic_model(const size_t lmax)
 
       for (m = 0; m <= l; ++m)
         {
-          gfc->coef[potsynth_idx((long) l, (long) m, 0L, (long) lmax)] = sd * (2.0 * uniform() - 1.0);
+          coef[potsynth_idx((long) l, (long) m, 0L, (long) lmax)] = sd * (2.0 * uniform() - 1.0);
           if (m > 0)
-            gfc->coef[potsynth_idx((long) l, -(long) m, 0L, (long) lmax)] = sd * (2.0 * uniform() - 1.0);
+            coef[potsynth_idx((long) l, -(long) m, 0L, (long) lmax)] = sd * (2.0 * uniform() - 1.0);
         }
     }
 
-  gfc->coef[potsynth_idx(0L, 0L, 0L, (long) lmax)] = 1.0;
-  gfc->coef[potsynth_idx(2L, 0L, 0L, (long) lmax)] = -0.484165143790e-03;
+  coef[potsynth_idx(0L, 0L, 0L, (long) lmax)] = 1.0;
+  coef[potsynth_idx(2L, 0L, 0L, (long) lmax)] = -0.484165143790e-03;
 
-  return gfc;
+  return coef;
 }
 
 int
@@ -105,7 +103,10 @@ main(int argc, char * argv[])
   double * out = malloc(nfunc * n * sizeof(double));
   double * outd = malloc(nfunc * ndirect * sizeof(double));
   potsynth_parameters params = potsynth_default_parameters();
-  potsynth_gfc * gfc;
+  potsynth_gfc * gfc = NULL;                    /* model read from a file, if any */
+  size_t lmax;                                  /* maximum degree of the model (lmin = 0) */
+  double GM, a;                                 /* its GM (m^3/s^2) and reference radius (m) */
+  double * coef;                                /* its coefficients */
   potsynth_workspace * w, * wd;
   potsynth_eval_workspace * ew, * ewd;
   potsynth_info info;
@@ -116,19 +117,27 @@ main(int argc, char * argv[])
   /* 1. coefficients: from a .gfc file, or synthetic */
   if (argc > 1)
     {
-      const size_t lmax = (argc > 2) ? (size_t) atol(argv[2]) : 0; /* 0 = all degrees */
+      const size_t ltrunc = (argc > 2) ? (size_t) atol(argv[2]) : 0; /* 0 = all degrees */
 
-      gfc = potsynth_gfc_read(argv[1], lmax);
+      gfc = potsynth_gfc_read(argv[1], ltrunc);
       if (gfc == NULL)
         exit(1); /* reported by the error handler */
+
+      lmax = gfc->lmax;
+      GM = gfc->GM;
+      a = gfc->a;
+      coef = gfc->coef;
     }
   else
     {
-      gfc = synthetic_model(360);
+      lmax = 360;
+      GM = 3.986004415e14;
+      a = 6378136.3;
+      coef = synthetic_model(lmax);
     }
 
   fprintf(stderr, "model:       %s, degrees 0-%zu, GM = %.10e, a = %.4f, tide system %s\n",
-          gfc->modelname, gfc->lmax, gfc->GM, gfc->a, gfc->tide_system);
+          gfc ? gfc->modelname : "synthetic", lmax, GM, a, gfc ? gfc->tide_system : "unknown");
 
   /* 2. evaluation points: random in the 200-500 km shell, colatitude in [0,pi] */
   for (i = 0; i < n; ++i)
@@ -143,7 +152,7 @@ main(int argc, char * argv[])
   params.npts_hint = n;   /* lets METHOD_AUTO choose the faster method */
 
   t0 = now();
-  w = potsynth_grav_alloc(gfc->lmin, gfc->lmax, gfc->mmax, gfc->coef, gfc->GM, gfc->a,
+  w = potsynth_grav_alloc(0, lmax, lmax, coef, GM, a,
                           rmin, rmax, quantities, &params);
   if (w == NULL)
     exit(1);
@@ -167,7 +176,7 @@ main(int argc, char * argv[])
 
   /* 5. compare the first points with the direct sum, quantity by quantity */
   params.method = POTSYNTH_METHOD_DIRECT;
-  wd = potsynth_grav_alloc(gfc->lmin, gfc->lmax, gfc->mmax, gfc->coef, gfc->GM, gfc->a,
+  wd = potsynth_grav_alloc(0, lmax, lmax, coef, GM, a,
                            rmin, rmax, quantities, &params);
   ewd = potsynth_eval_alloc(0, wd);
   potsynth_eval(ndirect, r, theta, phi, outd, ewd);
@@ -206,7 +215,10 @@ main(int argc, char * argv[])
   potsynth_free(wd);
   potsynth_eval_free(ew);
   potsynth_free(w);
-  potsynth_gfc_free(gfc);
+  if (gfc != NULL)
+    potsynth_gfc_free(gfc); /* frees coef too */
+  else
+    free(coef);
   free(r);
   free(theta);
   free(phi);

@@ -2,8 +2,10 @@
 Examples
 ********
 
-There are two pairs of examples, in C and Python: a magnetic field model and a gravity
-field model.
+.. py:currentmodule:: potsynth
+
+There are two pairs of examples, in C and Python, a magnetic field model and a gravity
+field model, and a third example of vector fields given by vector spherical harmonics.
 
 Magnetic field
 ==============
@@ -25,7 +27,7 @@ separately:
 
 .. code-block:: sh
 
-   cc -O2 example_mag.c -lpotsynth -lm -o example_mag
+   cc -O2 example_mag.c $(pkg-config --cflags --libs potsynth) -o example_mag
    ./example_mag LCS-1.shc
 
 .. literalinclude:: ../examples/example_mag.c
@@ -108,7 +110,7 @@ C
 
 .. code-block:: sh
 
-   cc -O2 example_grav.c -lpotsynth -lm -o example_grav
+   cc -O2 example_grav.c $(pkg-config --cflags --libs potsynth) -o example_grav
    ./example_grav EGM2008.gfc 720
 
 .. literalinclude:: ../examples/example_grav.c

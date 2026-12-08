@@ -8,7 +8,7 @@ This chapter describes the mathematics behind the library. It is meant for users
 want to know where the speed and the accuracy come from, and for developers.
 
 Model and functionals
-==================
+=====================
 
 The library works with an internal potential expanded in 4-:math:`\pi` fully
 normalized associated Legendre functions :math:`\bar{P}_l^m`, with coefficients
@@ -234,7 +234,7 @@ component label and a weight (the :math:`\gamma_c` below); this is how a tensor 
 from two coefficient sets is declared. In the weights that follow, the power
 :math:`\|C_l\|^2` of an irreducible component is then summed over the sets of its terms, and, with
 radial functions of the caller, over the sets of all radial functions.
-:c:member:`potsynth_info.ncomp` is the number of irreducible components of a model.
+``ncomp`` of :c:struct:`potsynth_info` is the number of irreducible components of a model.
 
 **Mean squares.** For one 4-:math:`\pi` normalized harmonic
 :math:`\bar{P}_l^m(\cos\theta)\cos m\phi`, the mean square over the sphere of each
