@@ -15,12 +15,18 @@
 #include <malloc.h>
 #endif
 
+#ifdef __linux__
+#include <sys/mman.h>
+#endif
+
 #if defined(_MSC_VER)
 #include <intrin.h>
 #include <immintrin.h>
 #endif
 
 #include "potsynth_internal.h"
+
+#define POTSYNTH_HUGE_MIN            ((size_t) 1 << 24) /* bytes from which huge pages are asked for */
 
 /*
 potsynth_aligned_alloc()
@@ -38,6 +44,22 @@ potsynth_aligned_alloc(const size_t nbytes)
 
   if (size == 0)
     size = POTSYNTH_ALIGN;
+
+#if defined(__linux__) && defined(MADV_HUGEPAGE)
+  /* large arrays (the grid) on huge pages where the system leaves the choice to the
+   * program: the set-up writes the grid a column at a time and the evaluation reads
+   * windows whose rows are far apart, both a new page at nearly every access */
+  if (size >= POTSYNTH_HUGE_MIN)
+    {
+      const size_t huge = (size_t) 1 << 21;
+      void * ptr = aligned_alloc(huge, (size + huge - 1) / huge * huge);
+
+      if (ptr != NULL)
+        madvise(ptr, size, MADV_HUGEPAGE); /* advice: its failure changes nothing */
+
+      return ptr;
+    }
+#endif
 
 #ifdef _WIN32
   return _aligned_malloc(size, POTSYNTH_ALIGN);

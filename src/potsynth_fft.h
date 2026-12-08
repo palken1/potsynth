@@ -23,6 +23,11 @@
 extern "C" {
 #endif
 
+/* number of transforms that are done together as one (the vector length of pocketfft);
+   the transforms of a call beyond a multiple of it are done one by one, each at the
+   cost of a whole vector */
+size_t potsynth_fft_vlen(void);
+
 /* howmany complex transforms of length n, in place: transform t starts at
    data + 2*t*dist (complex values next to each other); forward or backward */
 int potsynth_fft_c2c(const size_t n, const size_t howmany, const size_t dist, const int forward,

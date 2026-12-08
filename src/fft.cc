@@ -25,6 +25,16 @@ namespace
   const int FFT_SUCCESS = 0, FFT_FAILED = 2; /* POTSYNTH_SUCCESS, POTSYNTH_ENOMEM */
 }
 
+extern "C" size_t
+potsynth_fft_vlen(void)
+{
+#ifndef POCKETFFT_NO_VECTORS
+  return pocketfft::detail::VLEN<double>::val;
+#else
+  return 1;
+#endif
+}
+
 extern "C" int
 potsynth_fft_c2c(const size_t n, const size_t howmany, const size_t dist, const int forward,
                  double * data, const double fct)

@@ -77,6 +77,7 @@ typedef struct
   int needG;            /* 1 if any term uses column G */
   int needE;            /* 1 if any term uses column E (none for potentials and radial derivatives) */
   int nthreads;         /* number of threads */
+  size_t vl;            /* layers the FFT transforms as one (a divisor of FAST_TBLK) */
   fast_thread * threads;
 } fast_state_t;
 
@@ -89,6 +90,8 @@ static int func_same_sets(const potsynth_workspace * w, const size_t c, const si
 static size_t check_select(const potsynth_workspace * w, const size_t * grp, const size_t ngrp, size_t * sel);
 static int check_direct(const potsynth_workspace * w, const size_t nsel, const size_t * sel, const size_t n,
                         const double * r, const double * th, const double * ph, double * out);
+static void check_row_sums(const potsynth_workspace * w, const long row, const size_t nsel, const size_t * sel,
+                           const double * b1, double * s);
 static long floor_mod(const long a, const long n);
 
 /* fine grid size: >= sigma (2 lmax + 1) and >= 2 w, even and 2,3,5-smooth */
@@ -222,6 +225,21 @@ potsynth_fast_init(potsynth_workspace * w)
       return status;
     }
 
+  /* first write to each page of the grid, in parallel and by the rows as fast_row()
+   * divides them among the threads: the system clears a page when it is first
+   * written, which the thread that computes order 0 (it writes every row first, and
+   * with huge pages all of the grid) would otherwise do alone. The values are written
+   * again below */
+#pragma omp parallel for private(rr) schedule(static) num_threads(state.nthreads)
+  for (rr = 0; rr < (long) w->nrows; ++rr)
+    {
+      double * g = w->grid + (size_t) rr * w->ncols * w->nlayp;
+      size_t k;
+
+      for (k = 0; k < w->ncols * w->nlayp; k += 512) /* a page has 512 doubles or more */
+        g[k] = 0.0;
+    }
+
   /* steps 1-4 for each order m (work decreases with m: dynamic schedule) */
 #pragma omp parallel for private(mm) schedule(dynamic, 1) num_threads(state.nthreads)
   for (mm = 0; mm <= (long) w->mmax; ++mm)
@@ -306,6 +324,9 @@ fast_state_alloc(potsynth_workspace * w, fast_state_t * state)
   state->nq = state->Nt / 4;
   state->nqp = (state->nq + POTSYNTH_NB - 1) / POTSYNTH_NB * POTSYNTH_NB;
   state->nthreads = w->nthreads;
+  state->vl = potsynth_fft_vlen();
+  if (state->vl == 0 || FAST_TBLK % state->vl != 0)
+    state->vl = 1;
 
   state->xq = malloc(state->nqp * sizeof(double));
   state->sq = malloc(state->nqp * sizeof(double));
@@ -341,9 +362,17 @@ fast_state_alloc(potsynth_workspace * w, fast_state_t * state)
   if (status)
     return status;
 
-  status = potsynth_window_ft(L1, w->w, w->beta, w->h2, state->c2);
-  if (status)
-    return status;
+  /* the grid has the same step in theta and phi: one transform serves both */
+  if (w->h2 == w->h1)
+    {
+      memcpy(state->c2, state->c1, L1 * sizeof(double));
+    }
+  else
+    {
+      status = potsynth_window_ft(L1, w->w, w->beta, w->h2, state->c2);
+      if (status)
+        return status;
+    }
 
   for (j = 0; j < L1; ++j)
     {
@@ -365,7 +394,8 @@ fast_state_alloc(potsynth_workspace * w, fast_state_t * state)
       thread->acc = potsynth_aligned_alloc(8 * state->nterm * POTSYNTH_NB * sizeof(double));
       thread->S = potsynth_aligned_alloc(4 * state->nterm * state->nqp * sizeof(double));
       thread->H = potsynth_aligned_alloc(2 * FAST_TBLK * state->Nt * sizeof(double));
-      thread->Z = potsynth_aligned_alloc(2 * w->nlay * w->nf1 * sizeof(double));
+      /* and the layers that fill the last group to whole vectors of the FFT */
+      thread->Z = potsynth_aligned_alloc(2 * (w->nlay + FAST_TBLK) * w->nf1 * sizeof(double));
       thread->pm = malloc(3 * state->nqp * sizeof(double));
       thread->p2 = malloc(3 * state->nqp * sizeof(double));
       thread->pe = malloc(3 * state->nqp * sizeof(int));
@@ -569,6 +599,9 @@ fast_order(const size_t m, const fast_state_t * state, fast_thread * thread, pot
   for (k0 = 0; k0 < nlay; k0 += FAST_TBLK)
     {
       const size_t k1 = (k0 + FAST_TBLK < nlay) ? k0 + FAST_TBLK : nlay;
+      /* layers transformed: whole vectors of the FFT, which does the layers beyond them
+         one by one, each at the cost of a vector; the layers added are zero */
+      const size_t ng = (k1 - k0 + state->vl - 1) / state->vl * state->vl;
 
       for (k = k0; k < k1; ++k)
         {
@@ -674,7 +707,13 @@ fast_order(const size_t m, const fast_state_t * state, fast_thread * thread, pot
 
         }
 
-      if (potsynth_fft_c2c(Nt, k1 - k0, Nt, 1, thread->H, 1.0) != 0)
+      for (k = k1; k < k0 + ng; ++k)
+        {
+          memset(thread->H + 2 * (k - k0) * Nt, 0, 2 * Nt * sizeof(double));
+          memset(thread->Z + 2 * k * nf1, 0, 2 * nf1 * sizeof(double));
+        }
+
+      if (potsynth_fft_c2c(Nt, ng, Nt, 1, thread->H, 1.0) != 0)
         return POTSYNTH_ENOMEM;
 
       /* pre-sharpen each layer of the group onto the fine theta grid */
@@ -690,8 +729,9 @@ fast_order(const size_t m, const fast_state_t * state, fast_thread * thread, pot
             memset(Z, 0, 2 * nf1 * sizeof(double));
             for (p = -(long) L; p <= (long) L; ++p)
               {
-                const size_t ip = (size_t) floor_mod(p, (long) Nt);
-                const size_t iz = (size_t) floor_mod(p, (long) nf1);
+                /* frequency p of the coarse and of the fine grid (Nt, nf1 > 2 L) */
+                const size_t ip = (size_t) ((p < 0) ? p + (long) Nt : p);
+                const size_t iz = (size_t) ((p < 0) ? p + (long) nf1 : p);
                 const double * sh = state->shift + 2 * (size_t) (p + (long) L);
                 const double f = state->c1[labs(p)] * state->c2[m] * pfac;
                 const double hr = H[2 * ip], hi = H[2 * ip + 1];
@@ -702,7 +742,7 @@ fast_order(const size_t m, const fast_state_t * state, fast_thread * thread, pot
           }
       }
 
-      if (potsynth_fft_c2c(nf1, k1 - k0, nf1, 0, thread->Z + 2 * k0 * nf1, 1.0) != 0)
+      if (potsynth_fft_c2c(nf1, ng, nf1, 0, thread->Z + 2 * k0 * nf1, 1.0) != 0)
         return POTSYNTH_ENOMEM;
     }
 
@@ -760,15 +800,23 @@ fast_row(const size_t row, potsynth_workspace * w)
   const size_t nlayp = w->nlayp;
   const size_t nlay = w->nlay;
   const size_t kmax = 2 * w->mmax; /* last Fourier slot written by the orders */
+  /* layers transformed: with padding functionals (zeros) up to whole vectors of the FFT,
+     which does the layers beyond a whole vector one by one, where the padding allows */
+  const size_t vl = potsynth_fft_vlen();
+  const size_t nv = (nlay + vl - 1) / vl * vl;
+  const size_t nt = (nv <= nlayp) ? nv : nlay;
   double * g = w->grid + row * w->ncols * nlayp;
   double * g0 = g + (size_t) (0 - w->col_lo) * nlayp; /* column 0 */
   size_t k;
   long col;
 
   for (k = kmax + 1; k < nf2; ++k)
-    memset(g0 + k * nlayp, 0, nlay * sizeof(double));
+    memset(g0 + k * nlayp, 0, nt * sizeof(double));
 
-  if (potsynth_fft_r_backward(nf2, nlay, (ptrdiff_t) nlayp, 1, g0, 1.0) != 0)
+  for (k = 0; k <= kmax && k < nf2; ++k)
+    memset(g0 + k * nlayp + nlay, 0, (nt - nlay) * sizeof(double));
+
+  if (potsynth_fft_r_backward(nf2, nt, (ptrdiff_t) nlayp, 1, g0, 1.0) != 0)
     return POTSYNTH_ENOMEM;
 
   /* periodic padding columns */
@@ -1232,6 +1280,58 @@ check_offer(const double lap, const long row, const long col, const size_t ctop,
 }
 
 /*
+check_row_sums()
+  Radial sums at the bottom of the shell of the checked functionals along one grid
+row, columns -1 to nf2
+
+Inputs: w    - workspace
+        row  - grid row
+        nsel - number of checked functionals
+        sel  - checked functionals
+        b1   - radial functions at the bottom of the shell, length rho
+        s    - (output) s[ck*(nf2+2) + col + 1] = sum_i b1[i] g(row, col, functional sel[ck], i)
+
+Notes:
+1) Four partial sums, which do not wait for each other
+*/
+
+static void
+check_row_sums(const potsynth_workspace * w, const long row, const size_t nsel, const size_t * sel,
+               const double * b1, double * s)
+{
+  const size_t rho = w->radial_workspace_p->rho, nlayp = w->nlayp, nrc = w->nf2 + 2;
+  const double * g0 = w->grid + ((size_t) (row - w->row_lo) * w->ncols + (size_t) (-1 - w->col_lo)) * nlayp;
+  size_t ck, col, i;
+
+  for (col = 0; col < nrc; ++col)
+    {
+      const double * g = g0 + col * nlayp;
+
+      for (ck = 0; ck < nsel; ++ck)
+        {
+          /* the layers of the functional: first, and step */
+          const size_t q0 = potsynth_layer(w, sel[ck], 0, rho);
+          const size_t dq = (rho > 1) ? potsynth_layer(w, sel[ck], 1, rho) - q0 : 1;
+          const double * gc = g + q0;
+          double s0 = 0.0, s1 = 0.0, s2 = 0.0, s3 = 0.0;
+
+          for (i = 0; i + 4 <= rho; i += 4)
+            {
+              s0 += b1[i] * gc[i * dq];
+              s1 += b1[i + 1] * gc[(i + 1) * dq];
+              s2 += b1[i + 2] * gc[(i + 2) * dq];
+              s3 += b1[i + 3] * gc[(i + 3) * dq];
+            }
+
+          for (; i < rho; ++i)
+            s0 += b1[i] * gc[i * dq];
+
+          s[ck * nrc + col] = (s0 + s1) + (s2 + s3);
+        }
+    }
+}
+
+/*
 check_many()
   Errors of the components of a model with many checked functionals: each component
 against the direct sum of its own functionals at its own candidate points and the
@@ -1327,7 +1427,7 @@ check_many(potsynth_workspace * w, const size_t nsel, const size_t * sel,
 double
 potsynth_fast_check(potsynth_workspace * w)
 {
-  const size_t nfunc = w->nfunc, rho = w->radial_workspace_p->rho, nlayp = w->nlayp;
+  const size_t nfunc = w->nfunc, rho = w->radial_workspace_p->rho;
   const size_t nc = w->radial_workspace_p->ncheb;
   /* grid rows inside the colatitude range of the points, without the poles */
   const long rpole = (long) floor(M_PI * w->inv_h1);
@@ -1345,7 +1445,6 @@ potsynth_fast_check(potsynth_workspace * w)
   double * omap = w->omap;
   size_t ngrp = 0, nsel = 0, ctop = CHECK_TOP, ntop = 0, npt = 0, i, c, k;
   size_t * cg = NULL;   /* many: compact component number of each checked functional */
-  double * lsqall = NULL; /* many: per thread, sums of squares of the components' Laplacians */
   size_t ncg = 0, nlist = 0;
   long * pown = NULL;   /* many: list (component) whose candidate a point is, -1: random */
   int many = 0;
@@ -1396,7 +1495,6 @@ potsynth_fast_check(potsynth_workspace * w)
       npt = ntop * 12 + CHECK_NRAND;
       tops = calloc(ntop * (size_t) nth, sizeof(double));
       tmin = calloc(nlist * (size_t) nth, sizeof(size_t));
-      lsqall = many ? calloc(ncg * (size_t) nth, sizeof(double)) : NULL;
       pown = malloc(npt * sizeof(long));
       topr = calloc(ntop * (size_t) nth, sizeof(long));
       topc = calloc(ntop * (size_t) nth, sizeof(long));
@@ -1407,7 +1505,7 @@ potsynth_fast_check(potsynth_workspace * w)
       od = many ? NULL : malloc(nsel * npt * sizeof(double)); /* many: per component (check_many()) */
       buf = malloc(nfunc * CHECK_CHUNK * sizeof(double));
       acc = calloc(4 * ngrp, sizeof(double));
-      ok = (tops && tmin && (!many || lsqall) && pown && topr && topc && r && th && ph && of && (many || od) && buf && acc);
+      ok = (tops && tmin && pown && topr && topc && r && th && ph && of && (many || od) && buf && acc);
       if (!ok)
         failed = POTSYNTH_ENOMEM;
     }
@@ -1435,104 +1533,96 @@ potsynth_fast_check(potsynth_workspace * w)
         const size_t base = 0;
 #endif
         const size_t nrc = w->nf2 + 2;              /* columns -1 .. nf2 */
+        const size_t nf2 = w->nf2;
         double * ring = malloc(3 * nrc * nsel * sizeof(double));
-        double * lsq = many ? lsqall + (base / ntop) * ncg : NULL; /* per component, many */
+        double * lrow = many ? malloc(ncg * nf2 * sizeof(double)) : NULL; /* per component, many */
         long have = LONG_MIN;                       /* centre row of the sums in the ring */
+
+        if (ring == NULL || (many && lrow == NULL))
+          {
+#pragma omp critical (potsynth_fast_status)
+            failed = POTSYNTH_ENOMEM;
+          }
 
 #pragma omp for private(row) schedule(static)
         for (row = rfirst; row < rlast; ++row)
           {
-            long col, rr;
-            size_t ck;
+            /* the sums of rows row-1, row, row+1 are in the slots r mod 3 */
+            const double * up, * mid, * down;
+            size_t ck, col;
+            long rr;
 
-            if (ring != NULL)
+            if (ring == NULL || (many && lrow == NULL))
+              continue;
+
+            for (rr = (have == row - 1) ? row + 1 : row - 1; rr <= row + 1; ++rr)
+              check_row_sums(w, rr, nsel, sel, b1, ring + (size_t) (((rr % 3) + 3) % 3) * nrc * nsel);
+            have = row;
+
+            up = ring + (size_t) ((((row - 1) % 3) + 3) % 3) * nrc * nsel;
+            mid = ring + (size_t) (((row % 3) + 3) % 3) * nrc * nsel;
+            down = ring + (size_t) ((((row + 1) % 3) + 3) % 3) * nrc * nsel;
+
+            if (many)
+              memset(lrow, 0, ncg * nf2 * sizeof(double));
+
+            for (ck = 0; ck < nsel; ++ck)
               {
-                /* rows row-1, row, row+1 in slots r mod 3 */
-                for (rr = (have == row - 1) ? row + 1 : row - 1; rr <= row + 1; ++rr)
-                  {
-                    double * slotp = ring + (size_t) (((rr % 3) + 3) % 3) * nrc * nsel;
-
-                    for (col = -1; col <= (long) w->nf2; ++col)
-                      {
-                        const double * g = w->grid + ((size_t) (rr - w->row_lo) * w->ncols +
-                                                      (size_t) (col - w->col_lo)) * nlayp;
-
-                        for (ck = 0; ck < nsel; ++ck)
-                          {
-                            const size_t cc = sel[ck];
-                            double sum = 0.0;
-                            size_t ii;
-
-                            for (ii = 0; ii < rho; ++ii)
-                              sum += b1[ii] * g[potsynth_layer(w, cc, ii, rho)];
-                            slotp[(size_t) (col + 1) * nsel + ck] = sum;
-                          }
-                      }
-                  }
-                have = row;
-              }
-
-            for (col = 0; col < (long) w->nf2; ++col)
-              {
-                for (ck = 0; ck < nsel; ++ck)
-                  {
-                    const size_t cc = sel[ck];
-                    const long dr[5] = { 0, -1, 1, 0, 0 }, dc[5] = { 0, 0, 0, -1, 1 };
-                    double v[5];
-                    size_t q, ii, slot = base + ck * ctop;
-                    size_t * jmin = tmin + base / ctop + ck; /* position of the list's smallest entry */
-                    double lap;
-
-                    for (q = 0; q < 5; ++q)
-                      {
-                        const long rq = row + dr[q], cq = col + dc[q];
-
-                        if (ring != NULL)
-                          {
-                            v[q] = ring[((size_t) (((rq % 3) + 3) % 3) * nrc + (size_t) (cq + 1)) * nsel + ck];
-                          }
-                        else
-                          {
-                            const double * g = w->grid + ((size_t) (rq - w->row_lo) * w->ncols +
-                                                          (size_t) (cq - w->col_lo)) * nlayp;
-                            double sum = 0.0;
-                            for (ii = 0; ii < rho; ++ii)
-                              sum += b1[ii] * g[potsynth_layer(w, cc, ii, rho)];
-                            v[q] = sum;
-                          }
-                      }
-
-                    lap = fabs(v[1] + v[2] + v[3] + v[4] - 4.0 * v[0]);
-
-                    if (many)
-                      {
-                        /* weighted sum of squares over the functionals of the component */
-                        const double wt = potsynth_func_weight(w, cc);
-                        lsq[cg[ck]] += wt * wt * lap * lap;
-                        continue;
-                      }
-
-                    check_offer(lap, row, col, ctop, tops + slot, topr + slot, topc + slot, jmin);
-                  }
+                /* column col of the row is element col + 1 */
+                const double * u = up + ck * nrc + 1, * c0 = mid + ck * nrc + 1, * d = down + ck * nrc + 1;
 
                 if (many)
                   {
-                    size_t kg;
+                    /* weighted sum of squares over the functionals of the component */
+                    const double wt = potsynth_func_weight(w, sel[ck]);
+                    double * l2 = lrow + cg[ck] * nf2;
 
-                    for (kg = 0; kg < ncg; ++kg)
+                    for (col = 0; col < nf2; ++col)
                       {
-                        const size_t slot = base + kg * ctop;
+                        const double lap = (u[col] + d[col]) + (c0[col - 1] + c0[col + 1]) - 4.0 * c0[col];
 
-                        check_offer(sqrt(lsq[kg]), row, col, ctop, tops + slot, topr + slot, topc + slot,
-                                    tmin + base / ctop + kg);
-                        lsq[kg] = 0.0;
+                        l2[col] += (wt * lap) * (wt * lap);
+                      }
+                  }
+                else
+                  {
+                    const size_t slot = base + ck * ctop;
+                    size_t * jmin = tmin + base / ctop + ck; /* position of the list's smallest entry */
+
+                    for (col = 0; col < nf2; ++col)
+                      {
+                        const double lap = fabs((u[col] + d[col]) + (c0[col - 1] + c0[col + 1]) - 4.0 * c0[col]);
+
+                        if (lap > tops[slot + *jmin])
+                          check_offer(lap, row, (long) col, ctop, tops + slot, topr + slot, topc + slot, jmin);
+                      }
+                  }
+              }
+
+            if (many)
+              {
+                size_t kg;
+
+                for (kg = 0; kg < ncg; ++kg)
+                  {
+                    const size_t slot = base + kg * ctop;
+                    const double * l2 = lrow + kg * nf2;
+                    size_t * jmin = tmin + base / ctop + kg;
+
+                    for (col = 0; col < nf2; ++col)
+                      {
+                        if (l2[col] > tops[slot + *jmin] * tops[slot + *jmin])
+                          check_offer(sqrt(l2[col]), row, (long) col, ctop, tops + slot, topr + slot, topc + slot, jmin);
                       }
                   }
               }
           }
 
         free(ring);
+        free(lrow);
       }
+
+      ok = (failed == POTSYNTH_SUCCESS);
 
       /* merge the threads' lists into the first */
       for (th0 = 1; th0 < nth; ++th0)
@@ -1687,7 +1777,7 @@ potsynth_fast_check(potsynth_workspace * w)
         }
     }
 
-  free(grp); free(sel); free(b1); free(tops); free(tmin); free(topr); free(topc); free(cg); free(pown); free(lsqall);
+  free(grp); free(sel); free(b1); free(tops); free(tmin); free(topr); free(topc); free(cg); free(pown);
   free(r); free(th); free(ph); free(of); free(od); free(buf); free(acc);
 
   return failed ? -(double) failed : worst;

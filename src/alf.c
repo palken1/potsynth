@@ -302,11 +302,104 @@ potsynth_alf_column(const size_t m, const double * restrict x, const double * re
 #define ALF_FMA(a, b, c) ((a) * (b) + (c))
 #endif
 
+#ifdef POTSYNTH_HAVE_VECEXT
+
+/* 4 doubles; aligned(8) permits unaligned access */
+typedef double alf_v4 __attribute__((vector_size(32), aligned(8)));
+
 /*
 alf_accum_blocks()
-  Kernel of potsynth_alf_accum() for nblk (1 or 2) node blocks; the weights of
-each degree are loaded once for all nblk*POTSYNTH_NB nodes. Each node's sums are
-formed in the same order whatever nblk is (ALF_FMA)
+  Kernel of potsynth_alf_accum() for nblk (1 or 2) node blocks
+
+Notes:
+1) The 8 nodes of a block are two vectors, and their four sums (A and B, each
+for l - m even and odd) eight vectors that stay in registers. A sum is a chain of
+multiply-adds, each waiting for the one before; the eight chains keep both
+multiply-add units busy
+
+2) Each node's sums are formed in the order of the portable version (one
+multiply-add per degree, fused where the hardware has it: ALF_FMA), and so are
+the same for one or two blocks
+*/
+
+static inline void
+alf_accum_blocks(const size_t nblk, const size_t nn, const size_t npair, const double * restrict W,
+                 const size_t ldw, const unsigned char * src, const size_t * n0,
+                 const double * restrict Q, const double * restrict E, const double * restrict G,
+                 const size_t bs, double * restrict acc)
+{
+  const alf_v4 zero = { 0.0, 0.0, 0.0, 0.0 };
+  const size_t nj = nblk * POTSYNTH_NB;
+  size_t k, h;
+
+  for (k = 0; k < npair; ++k)
+    {
+      const double * restrict V = (src[k] == POTSYNTH_COL_Q) ? Q : (src[k] == POTSYNTH_COL_E) ? E : G;
+      const double * restrict wa = W + 2 * k * ldw;
+      const double * restrict wb = wa + ldw;
+
+      for (h = 0; h < nblk; ++h)
+        {
+          const alf_v4 * restrict v = (const alf_v4 *) (V + h * bs); /* v[2 l], v[2 l + 1]: index l */
+          alf_v4 ae0 = zero, ae1 = zero, ao0 = zero, ao1 = zero;
+          alf_v4 be0 = zero, be1 = zero, bo0 = zero, bo1 = zero;
+          double * restrict a = acc + 4 * k * nj + h * POTSYNTH_NB;
+          size_t l = n0[k];
+
+          /* make l even so that (l, l+1) = (even, odd) */
+          if ((l & 1) && l < nn)
+            {
+              ao0 += wa[l] * v[2 * l];
+              ao1 += wa[l] * v[2 * l + 1];
+              bo0 += wb[l] * v[2 * l];
+              bo1 += wb[l] * v[2 * l + 1];
+              ++l;
+            }
+
+          for (; l + 1 < nn; l += 2)
+            {
+              const alf_v4 e0 = v[2 * l], e1 = v[2 * l + 1], o0 = v[2 * l + 2], o1 = v[2 * l + 3];
+              const double wa0 = wa[l], wa1 = wa[l + 1];
+              const double wb0 = wb[l], wb1 = wb[l + 1];
+
+              ae0 += wa0 * e0;
+              ae1 += wa0 * e1;
+              ao0 += wa1 * o0;
+              ao1 += wa1 * o1;
+              be0 += wb0 * e0;
+              be1 += wb0 * e1;
+              bo0 += wb1 * o0;
+              bo1 += wb1 * o1;
+            }
+
+          /* the last degree, if the column has an odd number of them */
+          if (l < nn)
+            {
+              ae0 += wa[l] * v[2 * l];
+              ae1 += wa[l] * v[2 * l + 1];
+              be0 += wb[l] * v[2 * l];
+              be1 += wb[l] * v[2 * l + 1];
+            }
+
+          *(alf_v4 *) a = ae0;
+          *(alf_v4 *) (a + 4) = ae1;
+          *(alf_v4 *) (a + nj) = ao0;
+          *(alf_v4 *) (a + nj + 4) = ao1;
+          *(alf_v4 *) (a + 2 * nj) = be0;
+          *(alf_v4 *) (a + 2 * nj + 4) = be1;
+          *(alf_v4 *) (a + 3 * nj) = bo0;
+          *(alf_v4 *) (a + 3 * nj + 4) = bo1;
+        }
+    }
+}
+
+#else
+
+/*
+alf_accum_blocks()
+  Portable version: the weights of each degree are loaded once for all
+nblk*POTSYNTH_NB nodes. Each node's sums are formed in the same order whatever
+nblk is (ALF_FMA)
 */
 
 static inline void
@@ -398,6 +491,8 @@ alf_accum_blocks(const size_t nblk, const size_t nn, const size_t npair, const d
         }
     }
 }
+
+#endif /* POTSYNTH_HAVE_VECEXT */
 
 /*
 potsynth_alf_accum()
