@@ -77,11 +77,31 @@ to ``stderr`` and lets the function return.
 
 .. c:function:: potsynth_error_handler_t * potsynth_set_error_handler(potsynth_error_handler_t * new_handler)
 
-   Installs a new error handler and returns the previous one.
+   Installs a new error handler and returns the previous one. ``NULL`` restores the
+   default handler, as in GSL.
 
 .. c:function:: potsynth_error_handler_t * potsynth_set_error_handler_off(void)
 
    Disables error messages. Functions still return error codes or ``NULL``.
+
+Warnings have a handler of their own, of the same type. A warning comes from a call that
+succeeds: at present only :c:macro:`POTSYNTH_ETOL`, from a set-up that did not reach its
+tolerance. An error handler is therefore never called for a call that succeeds, and a
+handler that stops the program on errors needs no special case. The default warning
+handler prints a message with ``WARNING`` to ``stderr``.
+
+.. c:function:: potsynth_error_handler_t * potsynth_set_warning_handler(potsynth_error_handler_t * new_handler)
+
+   Installs a new warning handler and returns the previous one. ``NULL`` restores the
+   default handler.
+
+.. c:function:: potsynth_error_handler_t * potsynth_set_warning_handler_off(void)
+
+   Disables warning messages. What a warning says is also in the results of the call
+   (``tol_status`` and ``eps_claim`` of :c:struct:`potsynth_info`).
+
+Both handlers are global to the process: install them before other threads use the
+library. The string ``reason`` is valid only while the handler runs.
 
 .. c:function:: const char * potsynth_strerror(const int potsynth_errno)
 
@@ -122,11 +142,17 @@ The error codes are:
 
 .. c:macro:: POTSYNTH_ETOL
 
-   The requested accuracy was not reached. No function returns this code: a set-up of the
-   fast method that cannot reach a tolerance succeeds and passes the code once to the
-   error handler, with a message that names the tolerance, the figure that exceeds it and
-   the accuracy the set-up supports (the default handler prints it as a warning). The
-   same information is in ``tol_status`` and ``eps_claim`` of :c:struct:`potsynth_info`.
+   The requested accuracy was not reached. This is a warning, and no function returns the
+   code: a set-up of the fast method that cannot reach a tolerance succeeds and passes the
+   code once to the warning handler, with a message that names the tolerance, the figure
+   that exceeds it and the accuracy the set-up supports. The same information is in
+   ``tol_status`` and ``eps_claim`` of :c:struct:`potsynth_info`.
+
+.. c:macro:: POTSYNTH_EFILE
+
+   A file cannot be opened, read or written, or its contents are not valid (the readers
+   of model files, and :c:func:`potsynth_write`). The message names the file, and the line
+   where a text file is not valid.
 
 .. c:macro:: POTSYNTH_TOL_RADIAL
 
@@ -153,10 +179,11 @@ Entry :math:`(l, m)` with :math:`m \ge 0` holds the cosine coefficient
 (:math:`S_{lm}` or :math:`h_l^m`). The layout is read only once, during set-up.
 Internally the library reorders everything to match its recursions.
 
-.. c:macro:: potsynth_idx(l, m, lmin, mmax)
+.. c:function:: size_t potsynth_idx(const size_t l, const long m, const size_t lmin, const size_t mmax)
 
    Index of coefficient :math:`(l, m)` in the vector, with
-   :math:`-\min(l,m_{max}) \le m \le \min(l,m_{max})`. Pass signed integers.
+   :math:`-\min(l,m_{max}) \le m \le \min(l,m_{max})`: the order is signed, negative
+   for the sine coefficient. An inline function of the header.
 
 .. c:function:: size_t potsynth_nlm(const size_t lmin, const size_t lmax, const size_t mmax)
 
@@ -172,7 +199,9 @@ Parameters
 .. c:struct:: potsynth_parameters
 
    Get the defaults from :c:func:`potsynth_default_parameters` and change fields as
-   needed. A ``NULL`` pointer in place of the parameters means all defaults.
+   needed. A ``NULL`` pointer in place of the parameters means all defaults. The struct
+   ends in reserved fields, which must be zero, as the defaults leave them: a struct
+   filled by hand without the defaults gives :c:macro:`POTSYNTH_EINVAL`.
 
    .. c:member:: double eps
 
@@ -255,7 +284,17 @@ Magnetic front-end
 
 .. c:macro:: POTSYNTH_MAG_B
 
-   The field :math:`(B_r, B_\theta, B_\phi) = -\nabla V` (nT).
+   The field :math:`(B_r, B_\theta, B_\phi) = -\nabla V` (nT): its two parts together,
+   ``POTSYNTH_MAG_BR | POTSYNTH_MAG_BH``.
+
+.. c:macro:: POTSYNTH_MAG_BR
+
+   The radial component :math:`B_r` alone (one functional in place of three, so a third
+   of the grid of the fast method).
+
+.. c:macro:: POTSYNTH_MAG_BH
+
+   The horizontal components :math:`(B_\theta, B_\phi)` alone.
 
 .. c:macro:: POTSYNTH_MAG_GRADB
 
@@ -302,17 +341,15 @@ unique there.
       ew = potsynth_eval_alloc(0, w);
       status = potsynth_eval(n, r, theta, phi, out, ew);  /* out: 9*n doubles */
 
-      potsynth_mag_rtp2nec(n, out);              /* B: rows 0-2 */
+      potsynth_vector_rtp2nec(n, out);           /* B: rows 0-2 */
       potsynth_tensor_rtp2nec(n, out + 3 * n);   /* grad B: rows 3-8 */
 
 .. c:function:: size_t potsynth_mag_nout(const int quantities)
 
    The number of outputs per point for a set of flags, or 0 if the flags are invalid.
 
-.. c:function:: void potsynth_mag_rtp2nec(const size_t n, double * B)
-
-   Converts output in place, from :math:`(B_r, B_\theta, B_\phi)` to
-   :math:`(B_N, B_E, B_C) = (-B_\theta, B_\phi, -B_r)`.
+:c:func:`potsynth_vector_rtp2nec` converts the field to north, east and center
+components.
 
 SHC files
 ---------
@@ -393,10 +430,15 @@ set-up.
    The radial acceleration :math:`g_r = \partial V/\partial r` (m/s\ :sup:`2`), which is
    negative (towards the centre).
 
+.. c:macro:: POTSYNTH_GRAV_GH
+
+   The horizontal acceleration :math:`(g_\theta, g_\phi)` (m/s\ :sup:`2`) alone, with
+   :math:`g_\theta` positive southwards.
+
 .. c:macro:: POTSYNTH_GRAV_G
 
-   The acceleration :math:`(g_r, g_\theta, g_\phi) = \nabla V` (m/s\ :sup:`2`), with
-   :math:`g_\theta` positive southwards. It includes :c:macro:`POTSYNTH_GRAV_GR`.
+   The acceleration :math:`(g_r, g_\theta, g_\phi) = \nabla V` (m/s\ :sup:`2`): its two
+   parts together, ``POTSYNTH_GRAV_GR | POTSYNTH_GRAV_GH``.
 
 .. c:macro:: POTSYNTH_GRAV_T
 
@@ -579,7 +621,7 @@ the published WGS84 and GRS80 values.
    :math:`C_0 = 1`, :math:`C_{2n} = -J_{2n}/\sqrt{4n+1}` for :math:`2n \le 20`, and 0
    otherwise.
 
-.. c:function:: int potsynth_grav_subtract_normal(const size_t lmin, const size_t lmax, const size_t mmax, double * coef, const double GM, const double a, const potsynth_ellipsoid * ell)
+.. c:function:: int potsynth_subtract_normal_field(const size_t lmin, const size_t lmax, const size_t mmax, double * coef, const double GM, const double a, const potsynth_ellipsoid * ell)
 
    Subtracts the normal gravitational potential from a model in place, giving the
    coefficients of the disturbing potential :math:`T = V - U`. The normal zonals are
@@ -1138,6 +1180,13 @@ Gradient tensors are returned as six components per point, in the order (11, 12,
 22, 23, 33) of the spherical basis :math:`(\hat{r}, \hat{\theta}, \hat{\phi})`, laid
 out like any other output: ``T[k*n + i]``.
 
+.. c:function:: void potsynth_vector_rtp2nec(const size_t n, double * V)
+
+   Converts a vector in place from :math:`(V_r, V_\theta, V_\phi)` to north, east and
+   center components, :math:`(V_N, V_E, V_C) = (-V_\theta, V_\phi, -V_r)`: three
+   outputs of ``n`` values each, for example :math:`\mathbf B` of the magnetic front-end
+   or :math:`\mathbf g` of the gravity front-end.
+
 .. c:function:: void potsynth_tensor_rtp2nec(const size_t n, double * T)
 
    Converts a tensor in place to North-East-Center components (NN, NE, NC, EE, EC, CC),
@@ -1181,6 +1230,10 @@ Introspection
    - ``nrows``, the number of stored rows;
    - ``grid_bytes``;
    - ``ncomp``, the number of irreducible components (``eps`` is relative to each);
+   - ``rmin``, ``rmax``, the radial range of the evaluation points given at set-up (0 and
+     0 if none was given), ``eps``, the requested accuracy, and ``theta_min``,
+     ``theta_max``, the colatitude range (0 and :math:`\pi` unless a range was given).
+     A model read from a file has them too;
    - ``err_radial``, the bound of the error of the radial basis over the shell, relative
      to the size of each component. It is at most ``rank_tol`` (default ``eps/2``) unless
      the tolerance is below the floor of the bound, the rounding of the stored basis,
@@ -1200,7 +1253,7 @@ Introspection
    - ``tol_status``, 0 if the set-up reached its tolerances, or the sum of
      :c:macro:`POTSYNTH_TOL_RADIAL` (``err_radial`` is above the tolerance of the radial
      step) and :c:macro:`POTSYNTH_TOL_CHECK` (``err_check`` is above ``eps``). The set-up
-     then succeeded and reported :c:macro:`POTSYNTH_ETOL` once through the error handler;
+     then succeeded and reported :c:macro:`POTSYNTH_ETOL` once through the warning handler;
    - ``eps_claim``, the smallest ``eps`` the set-up supports: the largest of ``eps``,
      twice ``err_radial`` (the radial step has half of ``eps``) and ``err_check``, of
      those that are known. It equals ``eps`` when ``tol_status`` is 0 and ``rank_tol`` is

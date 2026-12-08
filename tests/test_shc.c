@@ -158,27 +158,27 @@ test_shc(void)
 
   /* h11 missing */
   test_shc_write("1 1 1 1 1\n2015.0\n1 0 1.0\n1 1 2.0\n");
-  test_shc_fail("missing coefficient", POTSYNTH_EINVAL);
+  test_shc_fail("missing coefficient", POTSYNTH_EFILE);
 
   /* g10 twice */
   test_shc_write("1 1 1 1 1\n2015.0\n1 0 1.0\n1 1 2.0\n1 -1 3.0\n1 0 1.0\n");
-  test_shc_fail("duplicate coefficient", POTSYNTH_EINVAL);
+  test_shc_fail("duplicate coefficient", POTSYNTH_EFILE);
 
   /* degree 2 in an lmax = 1 file */
   test_shc_write("1 1 1 1 1\n2015.0\n1 0 1.0\n1 1 2.0\n1 -1 3.0\n2 0 1.0\n");
-  test_shc_fail("degree out of range", POTSYNTH_EINVAL);
+  test_shc_fail("degree out of range", POTSYNTH_EFILE);
 
   /* |m| > l */
   test_shc_write("1 1 1 1 1\n2015.0\n1 0 1.0\n1 2 2.0\n1 -1 3.0\n");
-  test_shc_fail("order out of range", POTSYNTH_EINVAL);
+  test_shc_fail("order out of range", POTSYNTH_EFILE);
 
   /* two value columns in a one-epoch file */
   test_shc_write("1 1 1 1 1\n2015.0\n1 0 1.0 2.0\n1 1 2.0\n1 -1 3.0\n");
-  test_shc_fail("extra column", POTSYNTH_EINVAL);
+  test_shc_fail("extra column", POTSYNTH_EFILE);
 
   /* non-numeric value */
   test_shc_write("1 1 1 1 1\n2015.0\n1 0 abc\n1 1 2.0\n1 -1 3.0\n");
-  test_shc_fail("non-numeric value", POTSYNTH_EINVAL);
+  test_shc_fail("non-numeric value", POTSYNTH_EFILE);
 
   /* time-dependent model */
   test_shc_write("1 1 2 2 1\n2015.0 2020.0\n1 0 1.0 1.1\n1 1 2.0 2.1\n1 -1 3.0 3.1\n");
@@ -186,11 +186,11 @@ test_shc(void)
 
   /* header with lmax < lmin */
   test_shc_write("3 1 1 1 1\n2015.0\n");
-  test_shc_fail("invalid header", POTSYNTH_EINVAL);
+  test_shc_fail("invalid header", POTSYNTH_EFILE);
 
   /* no header */
   test_shc_write("# only comments\n");
-  test_shc_fail("missing header", POTSYNTH_EINVAL);
+  test_shc_fail("missing header", POTSYNTH_EFILE);
 
   /* numbers have a decimal point whatever the locale of the program: with a comma as the
    * decimal character the file is read as in the C locale, and a comma in a number is
@@ -214,7 +214,7 @@ test_shc(void)
           }
 
         test_shc_write("1 1 1 1 1\n2015.5\n1 0 1,5\n1 1 2.0\n1 -1 3.0\n");
-        test_shc_fail("decimal comma in a number", POTSYNTH_EINVAL);
+        test_shc_fail("decimal comma in a number", POTSYNTH_EFILE);
 
         setlocale(LC_NUMERIC, saved);
       }
@@ -224,5 +224,5 @@ test_shc(void)
 
   test_last_error();
   ps_test(potsynth_shc_read("nonexistent_file.shc", 0) != NULL, "shc: nonexistent file rejected");
-  ps_test_int(test_last_error(), POTSYNTH_EINVAL, "shc: nonexistent file error code");
+  ps_test_int(test_last_error(), POTSYNTH_EFILE, "shc: nonexistent file error code");
 }

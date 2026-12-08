@@ -115,7 +115,7 @@ test_geodesy(void)
 
     memcpy(c0, coef, potsynth_nlm(0, L, L) * sizeof(double));
     potsynth_normal_zonals(&potsynth_wgs84, L, C);
-    ps_test_int(potsynth_grav_subtract_normal(0, L, L, coef, GM, a, &potsynth_wgs84), POTSYNTH_SUCCESS,
+    ps_test_int(potsynth_subtract_normal_field(0, L, L, coef, GM, a, &potsynth_wgs84), POTSYNTH_SUCCESS,
                 "geodesy: subtract normal field");
 
     for (i = 0; i < potsynth_nlm(0, L, L); ++i)
@@ -135,7 +135,7 @@ test_geodesy(void)
 
     /* lmin = 2: degree 0 is not present and must not be written */
     memcpy(c2b, c2, potsynth_nlm(2, L, L) * sizeof(double));
-    potsynth_grav_subtract_normal(2, L, L, c2, GM, a, &potsynth_wgs84);
+    potsynth_subtract_normal_field(2, L, L, c2, GM, a, &potsynth_wgs84);
     ok = 1;
     for (i = 0; i < potsynth_nlm(2, L, L); ++i)
       {
@@ -149,7 +149,7 @@ test_geodesy(void)
     ps_test(!ok, "geodesy: lmin = 2, only even zonals changed");
 
     test_last_error();
-    ps_test(potsynth_grav_subtract_normal(0, L, L, coef, -GM, a, &potsynth_wgs84) != POTSYNTH_EINVAL,
+    ps_test(potsynth_subtract_normal_field(0, L, L, coef, -GM, a, &potsynth_wgs84) != POTSYNTH_EINVAL,
             "geodesy: GM < 0 rejected");
     test_last_error();
 
@@ -160,7 +160,7 @@ test_geodesy(void)
       ps_test_int(potsynth_geodetic2geocentric(1, &lat, &hgt, NULL, &rr, &tt), POTSYNTH_EINVAL,
                   "geodesy: NULL ellipsoid (geodetic2geocentric)");
       ps_test_int(potsynth_normal_zonals(NULL, 2, Cz), POTSYNTH_EINVAL, "geodesy: NULL ellipsoid (normal_zonals)");
-      ps_test_int(potsynth_grav_subtract_normal(0, L, L, coef, GM, a, NULL), POTSYNTH_EINVAL,
+      ps_test_int(potsynth_subtract_normal_field(0, L, L, coef, GM, a, NULL), POTSYNTH_EINVAL,
                   "geodesy: NULL ellipsoid (subtract_normal)");
       ps_test_int(potsynth_normal_gravity(1, &lat, NULL, &gam), POTSYNTH_EINVAL,
                   "geodesy: NULL ellipsoid (normal_gravity)");

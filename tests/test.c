@@ -90,8 +90,10 @@
 int
 main(void)
 {
-  /* errors are expected in some tests: record them instead of printing */
+  /* errors are expected in some tests: record them instead of printing; warnings (set-ups
+   * below the floor of the radial bound) are silenced, and counted where they are tested */
   potsynth_set_error_handler(test_error_handler);
+  potsynth_set_warning_handler_off();
 
   test_util();
   test_quad();

@@ -97,8 +97,8 @@ def test_api():
     nn = np.arange(L + 1, dtype=float)
     funcs = [potsynth.Functional(rpow=1, theta="P"), potsynth.Functional(rpow=2, theta="P", rfac=nn + 1)]
     coef = potsynth.coef_vector(g / np.sqrt(2 * nn + 1)[:, None], h / np.sqrt(2 * nn + 1)[:, None])
-    vf = potsynth.Model(coef, 1, L, funcs, a, rmin, rmax, method="fast", eps=1e-12)(r, th, ph)
-    vd = potsynth.Model(coef, 1, L, funcs, a, method="direct")(r, th, ph)
+    vf = potsynth.Model(coef, funcs, a=a, lmin=1, lmax=L, rmin=rmin, rmax=rmax, method="fast", eps=1e-12)(r, th, ph)
+    vd = potsynth.Model(coef, funcs, a=a, lmin=1, lmax=L, method="direct")(r, th, ph)
     check(rel_err(vf, vd) < 1e-11, f"core fast vs direct {rel_err(vf, vd):.2e}")
     # dV/dr functional equals B_r of the magnetic model
     check(rel_err(vd[1], Bref[0]) < 1e-13, f"core dV/dr vs B_r {rel_err(vd[1], Bref[0]):.2e}")
@@ -221,13 +221,13 @@ def test_hessian():
              potsynth.Functional(3, "Psin", 1, -(l + 2) / a**2),
              potsynth.Functional(3, "S2A", 0, np.full(L + 1, 1 / a**2)),
              potsynth.Functional(3, "S2B", 1, np.full(L + 1, 1 / a**2))]
-    m = potsynth.Model(coef, 0, L, funcs, a)
+    m = potsynth.Model(coef, funcs, a=a, lmin=0, lmax=L)
     check(m.info["method"] == "direct", "no radial range: direct method")
     Trr, Trt, Trp, D, Ttp = m(r, th, ph)
     Tm = np.array([Trr, Trt, Trp, 0.5 * (-Trr + D), Ttp, 0.5 * (-Trr - D)])
     check(rel_err(Tm, T) < 1e-13, f"Hessian functionals vs reference ({rel_err(Tm, T):.2e})")
     for method, tol in (("direct", 1e-13), ("fast", 1e-11)):
-        m = potsynth.Model(coef, 0, L, funcs, a, rmin=1.0, rmax=1.3, method=method, eps=1e-12)
+        m = potsynth.Model(coef, funcs, a=a, lmin=0, lmax=L, rmin=1.0, rmax=1.3, method=method, eps=1e-12)
         Trr, Trt, Trp, D, Ttp = m(r, th, ph)
         Tm = np.array([Trr, Trt, Trp, 0.5 * (-Trr + D), Ttp, 0.5 * (-Trr - D)])
         check(rel_err(Tm, T) < tol, f"Hessian functionals vs reference, {method} ({rel_err(Tm, T):.2e})")
@@ -388,9 +388,9 @@ def test_vsh():
     full = np.concatenate([np.full(2 * l + 1, 1.0 / np.sqrt(2 * l + 1)) for l in range(1, L + 1)])
     ch = [potsynth.Functional(0, "P"), potsynth.Functional(0, "dP"), potsynth.Functional(0, "Psin", dphi=1)]
     one = np.ones(N)
-    ga = potsynth.Model(a[0] * full, 1, L, ch[:1], 1.0, method="direct")(one, th, ph)
-    gb = potsynth.Model(b[0] * full, 1, L, ch[1:], 1.0, method="direct")(one, th, ph)
-    gc = potsynth.Model(c[0] * full, 1, L, ch[1:], 1.0, method="direct")(one, th, ph)
+    ga = potsynth.Model(a[0] * full, ch[:1], a=1.0, lmin=1, lmax=L, method="direct")(one, th, ph)
+    gb = potsynth.Model(b[0] * full, ch[1:], a=1.0, lmin=1, lmax=L, method="direct")(one, th, ph)
+    gc = potsynth.Model(c[0] * full, ch[1:], a=1.0, lmin=1, lmax=L, method="direct")(one, th, ph)
     ref = np.array([ga[0], gb[0] - gc[1], gb[1] + gc[0]])
     err = np.max(np.abs(Vd[0, :3] - ref)) / np.max(np.abs(ref))
     check(err < 1e-13, f"vsh against generic functionals: {err:.2e}")
@@ -561,7 +561,9 @@ def test_vsh():
     name = os.path.join(tmpdir, "model.bin")
     mr.write(name)
     m2 = potsynth.read(name, radial=rad)
-    check(np.array_equal(m2(rr, th, ph)[0], v) and m2.info["rho"] == rad.n, "model file")
+    # a model read from a file returns what the model written returned: (nexp, nout, ...)
+    check(np.array_equal(m2(rr, th, ph), mr(rr, th, ph)) and np.array_equal(m2(rr, th, ph)[0, 0], v)
+          and m2.nexp == mr.nexp and m2.info["rho"] == rad.n, "model file")
     try:
         potsynth.read(name)
         check(False, "model file read without its radial functions")
@@ -607,11 +609,11 @@ def test_sets():
             potsynth.Output([potsynth.Term(0, "Psin", dphi=1), potsynth.Term(1, "dP")], rpow=1)]
     ch = [potsynth.Functional(1, "P"), potsynth.Functional(1, "dP"), potsynth.Functional(1, "Psin", dphi=1)]
     a = 6371.2
-    c0 = potsynth.Model(coef[0], 1, L, ch, a, method="direct")(rr, th, ph)
-    c1 = potsynth.Model(coef[1], 1, L, ch, a, method="direct")(rr, th, ph)
+    c0 = potsynth.Model(coef[0], ch, a=a, lmin=1, lmax=L, method="direct")(rr, th, ph)
+    c1 = potsynth.Model(coef[1], ch, a=a, lmin=1, lmax=L, method="direct")(rr, th, ph)
     ref = np.array([2.0 * c0[0] - 3.0 * c1[0], c0[1] - c1[2], c0[2] + c1[1]])
     for method, tol in (("direct", 1e-13), ("fast", 3e-11)):
-        m = potsynth.SetsModel(coef, 1, L, outs, a=a, rmin=6700.0, rmax=6900.0, method=method, eps=1e-11)
+        m = potsynth.SetsModel(coef, outs, lmin=1, lmax=L, a=a, rmin=6700.0, rmax=6900.0, method=method, eps=1e-11)
         v = m(rr, th, ph)
         err = max(np.max(np.abs(v[k] - ref[k])) / np.max(np.abs(ref[k])) for k in range(3))
         check(err < tol and m.info["ncomp"] == 2, f"SetsModel {method}: {err:.2e}, {m.info['ncomp']} components")
@@ -621,29 +623,31 @@ def test_sets():
     # vanishes at the band edge), not as the sum of their powers: same rank and window
     lw = np.arange(L + 1.0)
     kw = dict(a=a, rmin=6700.0, rmax=6900.0, method="fast", eps=1e-11)
-    two = potsynth.SetsModel(coef[:1], 1, L, [potsynth.Output([potsynth.Term(0, "P"),
-                                                               potsynth.Term(0, "P", rfac=-lw / L)], rpow=1)], **kw)
-    one = potsynth.SetsModel(coef[:1], 1, L, [potsynth.Output([potsynth.Term(0, "P", rfac=1.0 - lw / L)],
-                                                              rpow=1)], **kw)
+    two = potsynth.SetsModel(coef[:1], [potsynth.Output([potsynth.Term(0, "P"),
+                                                         potsynth.Term(0, "P", rfac=-lw / L)], rpow=1)],
+                             lmin=1, lmax=L, **kw)
+    one = potsynth.SetsModel(coef[:1], [potsynth.Output([potsynth.Term(0, "P", rfac=1.0 - lw / L)], rpow=1)],
+                             lmin=1, lmax=L, **kw)
     check(all(two.info[k] == one.info[k] for k in ("rho", "w", "ncheb")) and
           abs(two.info["err_radial"] - one.info["err_radial"]) <= 1e-6 * one.info["err_radial"],
           f"same-operator terms weigh as their sum: {two.info['err_radial']:.3e} {one.info['err_radial']:.3e}")
 
     # a field on the sphere (no radial dependence): radii not needed
     sph = potsynth.Radial(1, None)
-    ms = potsynth.SetsModel(coef, 1, L, outs[:1], radial=sph, method="direct")
+    ms = potsynth.SetsModel(coef, outs[:1], lmin=1, lmax=L, radial=sph, method="direct")
     v = ms(None, th, ph)[0]
     one = np.ones(N)
-    r1 = 2.0 * potsynth.Model(coef[0], 1, L, ch[:1], 1.0, method="direct")(one, th, ph)[0] \
-        - 3.0 * potsynth.Model(coef[1], 1, L, ch[:1], 1.0, method="direct")(one, th, ph)[0]
+    r1 = 2.0 * potsynth.Model(coef[0], ch[:1], a=1.0, lmin=1, lmax=L, method="direct")(one, th, ph)[0] \
+        - 3.0 * potsynth.Model(coef[1], ch[:1], a=1.0, lmin=1, lmax=L, method="direct")(one, th, ph)[0]
     check(np.max(np.abs(v - r1)) < 1e-12 * np.max(np.abs(r1)), "SetsModel on the sphere")
 
     # errors: mixed component, unknown option, unknown operator
-    for bad, kind in ((lambda: potsynth.SetsModel(coef, 1, L, [potsynth.Output([potsynth.Term(0, "P"),
-                                                                                  potsynth.Term(1, "dP")])],
-                                                   a=a, method="direct"), potsynth.PotsynthError),
+    for bad, kind in ((lambda: potsynth.SetsModel(coef, [potsynth.Output([potsynth.Term(0, "P"),
+                                                                           potsynth.Term(1, "dP")])],
+                                                   lmin=1, lmax=L, a=a, method="direct"), potsynth.PotsynthError),
                       (lambda: potsynth.MagModel(coef[0], lmax=L, rmin=6700.0, rmax=6900.0, epsilon=1e-6), TypeError),
-                      (lambda: potsynth.SetsModel(coef, 1, L, [potsynth.Output([potsynth.Term(0, "Q")])], a=a), ValueError)):
+                      (lambda: potsynth.SetsModel(coef, [potsynth.Output([potsynth.Term(0, "Q")])], lmin=1, lmax=L, a=a),
+                       ValueError)):
         try:
             bad()
             check(False, f"invalid model accepted ({kind.__name__})")
@@ -660,6 +664,30 @@ def test_front_ends():
     m = potsynth.MagModel(gh, lmax=30, rmin=6671.2, rmax=6971.2, quantities="B,gradB", method="fast")
     check(len(m.outputs) == 9 and m.quantities == ("B", "gradB"), "MagModel outputs and quantities")
     check(potsynth.MagModel(gh, lmax=30).info["method"] == "direct", "no radial range: direct method")
+    # a vector is the union of its radial and horizontal parts: each part alone, and with the
+    # tensor, gives the values of the full request
+    rng = np.random.default_rng(11)
+    rr, tt, pp = rng.uniform(6671.2, 6971.2, 50), np.arccos(rng.uniform(-1, 1, 50)), rng.uniform(0, 2 * np.pi, 50)
+    full = dict(zip(m.outputs, m(rr, tt, pp)))
+    for q, names in (("B_r", ("B_r",)), ("B_h", ("B_theta", "B_phi")), ("B_r,B_h", ("B_r", "B_theta", "B_phi")),
+                     ("B_h,gradB", ("B_theta", "B_phi") + m.outputs[3:]), ("B_r,gradB", ("B_r",) + m.outputs[3:])):
+        for method in ("fast", "direct"):
+            mq = potsynth.MagModel(gh, lmax=30, rmin=6671.2, rmax=6971.2, quantities=q, method=method)
+            out = dict(zip(mq.outputs, mq(rr, tt, pp)))
+            scale = {k: np.max(np.abs(full[k])) for k in names}
+            check(mq.outputs == names and all(np.max(np.abs(out[k] - full[k])) <= 1e-9 * scale[k] for k in names),
+                  f"MagModel quantities {q!r} ({method})")
+    cg = np.zeros(potsynth.nlm(0, 20)) + 1e-6
+    cg[0] = 1.0
+    kw = dict(lmax=20, rmin=6.6e6, rmax=6.9e6, method="direct")
+    gfull = potsynth.GravModel(cg, 3.986e14, 6.378e6, quantities="g", **kw)
+    gh_only = potsynth.GravModel(cg, 3.986e14, 6.378e6, quantities="g_h", **kw)
+    rr = rr * 1000.0
+    a3, a2 = gfull(rr, tt, pp), gh_only(rr, tt, pp)
+    check(gh_only.outputs == ("g_theta", "g_phi") and np.array_equal(a2.g_theta, a3.g_theta)
+          and np.array_equal(a2.g_phi, a3.g_phi), "GravModel quantities 'g_h'")
+    check(potsynth.GravModel(cg, 3.986e14, 6.378e6, quantities="g_r,g_h", **kw).outputs == gfull.outputs,
+          "GravModel 'g_r,g_h' is 'g'")
     with tempfile.TemporaryDirectory() as d:
         f = os.path.join(d, "m.bin")
         m.write(f)
@@ -667,15 +695,42 @@ def test_front_ends():
         check(r.outputs == m.outputs and r.quantities == m.quantities and r.model == "MagModel",
               "model file keeps output names")
         check(np.array_equal(r(6800.0, 1.0, 2.0), np.array(m(6800.0, 1.0, 2.0))), "model file values")
+        # the result is the named tuple of the model that was written, and the model read
+        # knows its radial range, eps and colatitude range
+        B, B2 = m(6800.0, 1.0, 2.0), r(6800.0, 1.0, 2.0)
+        check(type(B2) is type(B) and B2._fields == m.outputs, "model file: named tuple of the model written")
+        ri = r.info
+        check(ri["rmin"] == 6671.2 and ri["rmax"] == 6971.2 and ri["eps"] == m.info["eps"]
+              and ri["theta_min"] == 0.0 and abs(ri["theta_max"] - np.pi) < 1e-15, f"model file: range in info {ri}")
+        # results can be pickled (e.g. returned from a worker process)
+        import pickle
+        B3 = pickle.loads(pickle.dumps(B))
+        check(type(B3) is type(B) and all(np.array_equal(x, y) for x, y in zip(B, B3)), "results can be pickled")
         os.remove(f + ".json")
         r = potsynth.read(f)
         check(r.outputs[0] == "f0" and len(r.outputs) == 9 and r.quantities is None, "model file without names")
+    # a file that cannot be opened is a FileError, which is also an OSError
+    try:
+        potsynth.read(os.path.join(HERE, "no_such_model.bin"))
+        check(False, "missing model file accepted")
+    except potsynth.FileError as e:
+        check(isinstance(e, OSError) and isinstance(e, potsynth.PotsynthError) and "no_such_model" in str(e),
+              f"missing model file: {e}")
+    # the arguments after the coefficients are given by name
+    for bad in (lambda: potsynth.MagModel(gh, 30), lambda: potsynth.GravModel(gh, 1.0, 1.0, 30),
+                lambda: potsynth.VshModel(gh, None, None, 30)):
+        try:
+            bad()
+            check(False, "positional argument after the coefficients accepted")
+        except TypeError:
+            pass
+    check(not hasattr(potsynth, "core") and not hasattr(potsynth, "mag"), "the modules are private")
     coef = np.zeros(potsynth.nlm(1, 10)) + 0.1
-    g = potsynth.Model(coef, 1, 10, [potsynth.Functional(0, "P"), potsynth.Functional(1, "dP")], 1.0,
+    g = potsynth.Model(coef, [potsynth.Functional(0, "P"), potsynth.Functional(1, "dP")], a=1.0, lmin=1, lmax=10,
                        names=["V", "dV"], method="direct")
     check(g.outputs == ("V", "dV"), "Model names")
     try:
-        potsynth.SetsModel(coef[None, :], 1, 10, [potsynth.Output([potsynth.Term(0)])], method="direct")
+        potsynth.SetsModel(coef[None, :], [potsynth.Output([potsynth.Term(0)])], lmin=1, lmax=10, method="direct")
         check(False, "SetsModel without a or radial functions accepted")
     except ValueError:
         pass

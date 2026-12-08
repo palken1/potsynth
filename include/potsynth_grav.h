@@ -26,11 +26,13 @@ extern "C" {
 
 /* quantities computed (bit flags); outputs are ordered V, g_r, g_theta, g_phi, then the
  * gradient tensor (rr, rt, rp, tt, tp, pp) */
-#define POTSYNTH_GRAV_V              0x1 /* potential V (m^2/s^2) */
-#define POTSYNTH_GRAV_GR             0x2 /* radial acceleration g_r = dV/dr (m/s^2) */
-#define POTSYNTH_GRAV_G              0x4 /* acceleration (g_r, g_theta, g_phi) = grad V (m/s^2); includes GR */
-#define POTSYNTH_GRAV_T              0x8 /* gravity gradient tensor T = grad grad V (1/s^2; 1 E = 1e-9/s^2):
-                                            T_rr, T_rt, T_rp, T_tt, T_tp, T_pp */
+#define POTSYNTH_GRAV_V              (1 << 0) /* potential V (m^2/s^2) */
+#define POTSYNTH_GRAV_GR             (1 << 1) /* radial acceleration g_r = dV/dr (m/s^2) */
+#define POTSYNTH_GRAV_GH             (1 << 2) /* horizontal acceleration (g_theta, g_phi) (m/s^2) */
+#define POTSYNTH_GRAV_G              (POTSYNTH_GRAV_GR | POTSYNTH_GRAV_GH) /* acceleration (g_r, g_theta,
+                                                 g_phi) = grad V */
+#define POTSYNTH_GRAV_T              (1 << 3) /* gravity gradient tensor T = grad grad V (1/s^2;
+                                                 1 E = 1e-9/s^2): T_rr, T_rt, T_rp, T_tt, T_tp, T_pp */
 
 /* static model read from an ICGEM .gfc file */
 typedef struct
@@ -73,7 +75,7 @@ POTSYNTH_API size_t potsynth_grav_nout(const int quantities);
 POTSYNTH_API int potsynth_geodetic2geocentric(const size_t n, const double * lat, const double * h,
                                               const potsynth_ellipsoid * ell, double * r, double * theta);
 POTSYNTH_API int potsynth_normal_zonals(const potsynth_ellipsoid * ell, const size_t lmax, double * C);
-POTSYNTH_API int potsynth_grav_subtract_normal(const size_t lmin, const size_t lmax, const size_t mmax,
+POTSYNTH_API int potsynth_subtract_normal_field(const size_t lmin, const size_t lmax, const size_t mmax,
                                                double * coef, const double GM, const double a,
                                                const potsynth_ellipsoid * ell);
 POTSYNTH_API int potsynth_normal_gravity(const size_t n, const double * lat, const potsynth_ellipsoid * ell,

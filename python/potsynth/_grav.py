@@ -3,7 +3,6 @@ Gravity front-end: potential V, gravitational acceleration g = grad V and gravit
 gradient tensor T = grad grad V for 4-pi fully normalized coefficients (ICGEM .gfc
 models such as EGM2008).
 """
-import collections
 import ctypes
 import os
 from dataclasses import dataclass
@@ -12,14 +11,12 @@ import numpy as np
 
 from . import _lib
 from ._lib import lib
-from .core import OPTIONS_DOC, _coefficients, _Evaluator, _options, _quantity_list, _raise, _range, nlm
+from ._core import (OPTIONS_DOC, _coefficients, _Evaluator, _options, _quantity_list, _raise, _range,
+                    _result_type, nlm)
 
-GRAV_V = 0x1
-GRAV_GR = 0x2
-GRAV_G = 0x4
-GRAV_T = 0x8
+from ._lib import GRAV_G, GRAV_GH, GRAV_GR, GRAV_T, GRAV_V
 
-_QUANTITIES = {"V": GRAV_V, "g_r": GRAV_GR, "g": GRAV_G, "T": GRAV_T}
+_QUANTITIES = {"V": GRAV_V, "g_r": GRAV_GR, "g_h": GRAV_GH, "g": GRAV_G, "T": GRAV_T}
 
 
 @dataclass
@@ -66,12 +63,12 @@ def _flags(quantities):
     flags = 0
     for q in quantities:
         if q not in _QUANTITIES:
-            raise ValueError(f"unknown quantity {q!r}; use 'V', 'g_r', 'g' or 'T'")
+            raise ValueError(f"unknown quantity {q!r}; use 'V', 'g_r', 'g_h', 'g' or 'T'")
         flags |= _QUANTITIES[q]
     if flags == 0:
         raise ValueError("no quantities requested")
-    names = (["V"] if flags & GRAV_V else []) + \
-            (["g_r", "g_theta", "g_phi"] if flags & GRAV_G else ["g_r"] if flags & GRAV_GR else []) + \
+    names = (["V"] if flags & GRAV_V else []) + (["g_r"] if flags & GRAV_GR else []) + \
+            (["g_theta", "g_phi"] if flags & GRAV_GH else []) + \
             (["T_rr", "T_rt", "T_rp", "T_tt", "T_tp", "T_pp"] if flags & GRAV_T else [])
     return flags, names
 
@@ -87,11 +84,15 @@ class GravModel(_Evaluator):
            (C at m >= 0, S at m < 0), or a tuple (C, S) of 2-D arrays C[l, m], S[l, m]
     GM : gravitational constant times mass in m^3/s^2
     a : reference radius in m
+
+    The other arguments are given by name:
+
     lmax : maximum degree (default: from coef)
     lmin : minimum degree (default 0)
     mmax : maximum order (default lmax)
     quantities : any of "V" (potential, m^2/s^2), "g_r" (radial acceleration, m/s^2),
-                 "g" (acceleration g_r, g_theta, g_phi, m/s^2) and "T" (gradient tensor
+                 "g_h" (horizontal acceleration g_theta, g_phi), "g" (acceleration g_r,
+                 g_theta, g_phi, m/s^2) and "T" (gradient tensor
                  T_rr, T_rt, T_rp, T_tt, T_tp, T_pp, 1/s^2; 1 E = 1e-9/s^2), as a list or a
                  comma-separated string (default "V,g")
     rmin, rmax : radial range in m of the evaluation points (required by the fast
@@ -104,7 +105,7 @@ class GravModel(_Evaluator):
     model.quantities holds the requested quantities.
     """
 
-    def __init__(self, coef, GM, a, lmax=None, lmin=0, mmax=None, quantities="V,g", rmin=None, rmax=None,
+    def __init__(self, coef, GM, a, *, lmax=None, lmin=0, mmax=None, quantities="V,g", rmin=None, rmax=None,
                  **options):
         flags, names = _flags(quantities)
         coef, lmax, mmax = _coefficients(coef, lmin, lmax, mmax)
@@ -119,10 +120,10 @@ class GravModel(_Evaluator):
         super().__init__(ptr, len(names), chunk)
         self.outputs = tuple(names)
         self.quantities = _quantity_list(quantities)
-        self._result = collections.namedtuple("GravField", names)
+        self._result = _result_type("GravField", names)
 
     @classmethod
-    def from_gfc(cls, filename, lmax=0, quantities="V,g", rmin=None, rmax=None, **kwargs):
+    def from_gfc(cls, filename, *, lmax=0, quantities="V,g", rmin=None, rmax=None, **kwargs):
         """Build a model from an ICGEM .gfc file (see read_gfc()), with GM and the
         reference radius of the file; lmax truncates the model (0 = all degrees). The
         other arguments are as for GravModel."""

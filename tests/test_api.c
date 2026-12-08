@@ -209,7 +209,7 @@ test_api(void)
   out[0] = 1.0;
   out[1] = 2.0;
   out[2] = 3.0;
-  potsynth_mag_rtp2nec(1, out);
+  potsynth_vector_rtp2nec(1, out);
   ps_test(out[0] != -2.0 || out[1] != 3.0 || out[2] != -1.0, "api: rtp2nec");
 
   /* index macro is contiguous and matches potsynth_nlm() */

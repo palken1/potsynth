@@ -38,12 +38,12 @@ extern "C" {
 
 /* quantities computed (bit flags); the outputs of each field are ordered
  * V_r, V_theta, V_phi, divergence, curl */
-#define POTSYNTH_VSH_VR              0x1 /* radial component V_r */
-#define POTSYNTH_VSH_VH              0x2 /* horizontal components (V_theta, V_phi) */
-#define POTSYNTH_VSH_V               0x3 /* field (V_r, V_theta, V_phi) */
-#define POTSYNTH_VSH_DIV             0x4 /* surface divergence of the tangential part on the unit
+#define POTSYNTH_VSH_VR              (1 << 0) /* radial component V_r */
+#define POTSYNTH_VSH_VH              (1 << 1) /* horizontal components (V_theta, V_phi) */
+#define POTSYNTH_VSH_V               (POTSYNTH_VSH_VR | POTSYNTH_VSH_VH) /* field (V_r, V_theta, V_phi) */
+#define POTSYNTH_VSH_DIV             (1 << 2) /* surface divergence of the tangential part on the unit
                                             sphere, -\sum f_j l(l+1) b^j_lm Y_lm (divide by r) */
-#define POTSYNTH_VSH_CURL            0x8 /* radial component of the surface curl of the tangential part
+#define POTSYNTH_VSH_CURL            (1 << 3) /* radial component of the surface curl of the tangential part
                                             on the unit sphere, -\sum f_j l(l+1) c^j_lm Y_lm (divide by r) */
 
 /* normalization of the associated Legendre functions of the coefficients */

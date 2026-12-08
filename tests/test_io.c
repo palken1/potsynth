@@ -138,7 +138,7 @@ test_io(void)
     potsynth_free(w);
 
     ps_test(potsynth_read("/nonexistent/potsynth_model.bin", NULL, 0) != NULL, "io: missing file");
-    ps_test_int(test_last_error(), POTSYNTH_EINVAL, "io: missing file error code");
+    ps_test_int(test_last_error(), POTSYNTH_EFILE, "io: missing file error code");
 
     /* radial functions that do not match; a truncated file; a file of another kind */
     params.method = POTSYNTH_METHOD_FAST;
@@ -152,6 +152,7 @@ test_io(void)
 
         ps_test_int(potsynth_write(name, w), POTSYNTH_SUCCESS, "io: write");
         ps_test(potsynth_read(name, NULL, 0) != NULL, "io: radial functions missing");
+        ps_test_int(test_last_error(), POTSYNTH_EINVAL, "io: radial functions missing error code");
         ps_test(potsynth_read(name, &rad3, 0) != NULL, "io: wrong number of radial functions");
 
         fp = fopen(name, "rb");
@@ -172,12 +173,14 @@ test_io(void)
             fclose(fp);
             free(buf);
             ps_test(potsynth_read(name, &rad, 0) != NULL, "io: truncated file");
+            ps_test_int(test_last_error(), POTSYNTH_EFILE, "io: truncated file error code");
           }
 
         fp = fopen(name, "wb");
         fwrite("not a model file of potsynth", 1, 28, fp);
         fclose(fp);
         ps_test(potsynth_read(name, &rad, 0) != NULL, "io: file of another kind");
+        ps_test_int(test_last_error(), POTSYNTH_EFILE, "io: file of another kind error code");
 
         potsynth_free(w);
       }

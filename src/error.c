@@ -7,6 +7,14 @@
  * and does not abort, since potsynth may be running inside another program
  * (e.g. Python).
  *
+ * Warnings (a call that succeeded but has something to say, e.g. a set-up
+ * that did not reach its tolerance) go through potsynth_warning() to a
+ * handler of their own, so that an error handler is only ever called for a
+ * call that fails.
+ *
+ * Both handlers are global to the process, and setting one while another
+ * thread reports is not synchronized: set them before threads are started.
+ *
  * Copyright (C) 2026 Patrick Alken and Johnathan Burchill, BSD 3-Clause License
  */
 
@@ -16,9 +24,11 @@
 #include "potsynth_internal.h"
 
 static void default_handler(const char * reason, const char * file, int line, int potsynth_errno);
+static void default_warning_handler(const char * reason, const char * file, int line, int potsynth_errno);
 static void no_handler(const char * reason, const char * file, int line, int potsynth_errno);
 
 static potsynth_error_handler_t * current_handler = default_handler;
+static potsynth_error_handler_t * current_warning_handler = default_warning_handler;
 
 /*
 potsynth_error()
@@ -33,17 +43,31 @@ Inputs: reason         - description of the error
 void
 potsynth_error(const char * reason, const char * file, int line, int potsynth_errno)
 {
-  potsynth_error_handler_t * handler = current_handler;
+  (*current_handler)(reason, file, line, potsynth_errno);
+}
 
-  if (handler)
-    (*handler)(reason, file, line, potsynth_errno);
+/*
+potsynth_warning()
+  Report a warning of a call that succeeds through the current warning handler
+
+Inputs: reason         - description
+        file           - source file
+        line           - source line
+        potsynth_errno - code of the warning (POTSYNTH_ETOL)
+*/
+
+void
+potsynth_warning(const char * reason, const char * file, int line, int potsynth_errno)
+{
+  (*current_warning_handler)(reason, file, line, potsynth_errno);
 }
 
 /*
 potsynth_set_error_handler()
   Set a new error handler
 
-Inputs: new_handler - new handler; NULL disables error reporting
+Inputs: new_handler - new handler; NULL restores the default handler, which
+                      prints the error to stderr (as in GSL)
 
 Return: previous handler
 */
@@ -53,7 +77,7 @@ potsynth_set_error_handler(potsynth_error_handler_t * new_handler)
 {
   potsynth_error_handler_t * previous = current_handler;
 
-  current_handler = new_handler;
+  current_handler = (new_handler != NULL) ? new_handler : default_handler;
 
   return previous;
 }
@@ -69,6 +93,40 @@ potsynth_error_handler_t *
 potsynth_set_error_handler_off(void)
 {
   return potsynth_set_error_handler(no_handler);
+}
+
+/*
+potsynth_set_warning_handler()
+  Set a new warning handler
+
+Inputs: new_handler - new handler; NULL restores the default handler, which
+                      prints the warning to stderr
+
+Return: previous handler
+*/
+
+potsynth_error_handler_t *
+potsynth_set_warning_handler(potsynth_error_handler_t * new_handler)
+{
+  potsynth_error_handler_t * previous = current_warning_handler;
+
+  current_warning_handler = (new_handler != NULL) ? new_handler : default_warning_handler;
+
+  return previous;
+}
+
+/*
+potsynth_set_warning_handler_off()
+  Disable the reporting of warnings (the information of a warning is also in
+the results of the call, e.g. tol_status of potsynth_info)
+
+Return: previous handler
+*/
+
+potsynth_error_handler_t *
+potsynth_set_warning_handler_off(void)
+{
+  return potsynth_set_warning_handler(no_handler);
 }
 
 #define POTSYNTH_STR_(x) #x
@@ -129,19 +187,26 @@ potsynth_strerror(const int potsynth_errno)
       case POTSYNTH_ETOL:
         return "requested accuracy not reached";
 
+      case POTSYNTH_EFILE:
+        return "file cannot be opened, read or written, or is not valid";
+
       default:
         return "unknown error";
     }
 }
 
-/* print the error to stderr (does not abort). POTSYNTH_ETOL comes from a set-up that
-   succeeded: a warning */
+/* print the error to stderr (does not abort) */
 static void
 default_handler(const char * reason, const char * file, int line, int potsynth_errno)
 {
-  fprintf(stderr, "potsynth: %s:%d: %s: %s (%s)\n", file, line,
-          (potsynth_errno == POTSYNTH_ETOL) ? "WARNING" : "ERROR", reason,
-          potsynth_strerror(potsynth_errno));
+  fprintf(stderr, "potsynth: %s:%d: ERROR: %s (%s)\n", file, line, reason, potsynth_strerror(potsynth_errno));
+}
+
+/* print the warning to stderr */
+static void
+default_warning_handler(const char * reason, const char * file, int line, int potsynth_errno)
+{
+  fprintf(stderr, "potsynth: %s:%d: WARNING: %s (%s)\n", file, line, reason, potsynth_strerror(potsynth_errno));
 }
 
 static void

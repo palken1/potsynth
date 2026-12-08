@@ -12,7 +12,7 @@
  *   two ends of the shell change in the last place (no step of the rule compares a
  *   rounding residue with a threshold)
  * - a set-up that cannot reach its tolerance succeeds, reports POTSYNTH_ETOL once
- *   through the error handler, is flagged in potsynth_info, and its error is within
+ *   through the warning handler, is flagged in potsynth_info, and its error is within
  *   eps_claim; a set-up that reaches eps reports nothing
  *
  * Copyright (C) 2026 Patrick Alken and Johnathan Burchill, BSD 3-Clause License
@@ -151,7 +151,7 @@ test_rule_choice(void)
     }
 }
 
-/* error handler of test_rule_status(): count the calls, keep the last code */
+/* warning handler of test_rule_status(): count the calls, keep the last code */
 static int test_rule_ncall, test_rule_code;
 
 static void
@@ -234,9 +234,11 @@ test_rule_status(void)
 
       test_rule_ncall = 0;
       test_rule_code = 0;
-      potsynth_set_error_handler(test_rule_handler);
+      test_last_error();
+      potsynth_set_warning_handler(test_rule_handler);
       w = potsynth_grav_alloc(0, L, L, coef, GM, a, rmin, rmax, POTSYNTH_GRAV_G, &p);
-      potsynth_set_error_handler(test_error_handler);
+      potsynth_set_warning_handler_off();
+      ps_test_int(test_last_error(), 0, "rule status: case %d the error handler is not called", k);
 
       ps_test(w == NULL, "rule status: case %d set-up succeeds", k);
       if (w == NULL)

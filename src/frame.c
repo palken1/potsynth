@@ -1,8 +1,9 @@
 /*
  * frame.c
  *
- * Frame conversions of symmetric tensors (gradient tensors), stored as six
- * components per point in the order (11, 12, 13, 22, 23, 33)
+ * Frame conversions of vectors (three components per point) and of symmetric
+ * tensors (gradient tensors), stored as six components per point in the order
+ * (11, 12, 13, 22, 23, 33)
  *
  * Copyright (C) 2026 Patrick Alken and Johnathan Burchill, BSD 3-Clause License
  */
@@ -10,6 +11,34 @@
 #include <math.h>
 
 #include "potsynth_internal.h"
+
+/*
+potsynth_vector_rtp2nec()
+  Convert a vector in place from spherical components (V_r, V_theta, V_phi) to
+North-East-Center components (V_N, V_E, V_C) = (-V_theta, V_phi, -V_r)
+
+Inputs: n - number of points
+        V - vector, component-major as output by potsynth_eval(), V[k*n + i],
+            length 3*n (e.g. B of the magnetic front-end, or g of the gravity
+            front-end without the potential)
+*/
+
+void
+potsynth_vector_rtp2nec(const size_t n, double * V)
+{
+  size_t i;
+
+  for (i = 0; i < n; ++i)
+    {
+      const double Vr = V[i];
+      const double Vt = V[n + i];
+      const double Vp = V[2 * n + i];
+
+      V[i] = -Vt;
+      V[n + i] = Vp;
+      V[2 * n + i] = -Vr;
+    }
+}
 
 /*
 potsynth_tensor_rtp2nec()

@@ -88,7 +88,7 @@ potsynth_gfc_read(const char * filename, const size_t lmax)
   if (fp == NULL)
     {
       snprintf(msg, sizeof(msg), "unable to open gfc file %s", filename);
-      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EINVAL);
+      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
     }
 
   /* header */
@@ -170,20 +170,20 @@ potsynth_gfc_read(const char * filename, const size_t lmax)
       fclose(fp);
       snprintf(msg, sizeof(msg), "%s: %s", filename,
                (status > 0) ? "line too long in header" : "end_of_head not found");
-      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EINVAL);
+      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
     }
   else if (hdr_err != NULL)
     {
       fclose(fp);
       snprintf(msg, sizeof(msg), "%s:%zu: %s", filename, hdr_errline, hdr_err);
-      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EINVAL);
+      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
     }
   else if (GM < 0.0 || a < 0.0 || max_degree < 0)
     {
       fclose(fp);
       snprintf(msg, sizeof(msg), "%s: header lacks earth_gravity_constant, radius or max_degree",
                filename);
-      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EINVAL);
+      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
     }
   else if (lmax > (size_t) max_degree)
     {
@@ -305,7 +305,7 @@ potsynth_gfc_read(const char * filename, const size_t lmax)
           free(seen);
           potsynth_gfc_free(gfc);
           snprintf(msg, sizeof(msg), "%s:%zu: %s", filename, lineno, err);
-          POTSYNTH_ERROR_NULL (msg, unsup ? POTSYNTH_EUNSUP : POTSYNTH_EINVAL);
+          POTSYNTH_ERROR_NULL (msg, unsup ? POTSYNTH_EUNSUP : POTSYNTH_EFILE);
         }
     }
 
@@ -317,13 +317,13 @@ potsynth_gfc_read(const char * filename, const size_t lmax)
     {
       potsynth_gfc_free(gfc);
       snprintf(msg, sizeof(msg), "%s:%zu: line too long", filename, lineno);
-      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EINVAL);
+      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
     }
   else if (rderr)
     {
       potsynth_gfc_free(gfc);
       snprintf(msg, sizeof(msg), "%s: read error after line %zu", filename, lineno);
-      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EINVAL);
+      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
     }
   else if (lseen < (long) gfc->lmax)
     {
@@ -332,7 +332,7 @@ potsynth_gfc_read(const char * filename, const size_t lmax)
       potsynth_gfc_free(gfc);
       snprintf(msg, sizeof(msg), "%s: no coefficient of degree %zu or above (largest degree found: %ld): "
                "the file is incomplete, or its max_degree is wrong", filename, want, lseen);
-      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EINVAL);
+      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
     }
 
   return gfc;

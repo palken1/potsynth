@@ -27,15 +27,23 @@ POTSYNTH_ENOMEM = 2
 POTSYNTH_EDOM = 3
 POTSYNTH_EUNSUP = 4
 POTSYNTH_ETOL = 5               # requested accuracy not reached: a warning, the set-up succeeds
+POTSYNTH_EFILE = 6              # a file cannot be opened, read or written, or is not valid
 
 # tolerances a set-up did not reach (info["tol_status"])
-TOL_RADIAL = 1                  # err_radial is above the tolerance of the radial step
-TOL_CHECK = 2                   # err_check is above eps
+TOL_RADIAL = 1 << 0             # err_radial is above the tolerance of the radial step
+TOL_CHECK = 1 << 1              # err_check is above eps
 
 METHOD_AUTO, METHOD_FAST, METHOD_DIRECT = 0, 1, 2
 THETA_P, THETA_DP, THETA_PSIN, THETA_S2A, THETA_S2B = 0, 1, 2, 3, 4
 
-VSH_VR, VSH_VH, VSH_V, VSH_DIV, VSH_CURL = 0x1, 0x2, 0x3, 0x4, 0x8
+# quantity flags of the front-ends (potsynth_mag.h, potsynth_grav.h, potsynth_vsh.h): a
+# vector is the union of its radial and its horizontal part
+MAG_BR, MAG_BH, MAG_GRADB = 1 << 0, 1 << 1, 1 << 2
+MAG_B = MAG_BR | MAG_BH
+GRAV_V, GRAV_GR, GRAV_GH, GRAV_T = 1 << 0, 1 << 1, 1 << 2, 1 << 3
+GRAV_G = GRAV_GR | GRAV_GH
+VSH_VR, VSH_VH, VSH_DIV, VSH_CURL = 1 << 0, 1 << 1, 1 << 2, 1 << 3
+VSH_V = VSH_VR | VSH_VH
 VSH_NORM_FULL, VSH_NORM_SCHMIDT = 0, 1
 
 LMAX = 2800
@@ -135,7 +143,12 @@ class Info_t(ctypes.Structure):
                 ("eps_claim", ctypes.c_double),
                 ("tol_status", ctypes.c_int),
                 ("reserved_i", ctypes.c_int),
-                ("reserved", ctypes.c_double * 6)]
+                ("rmin", ctypes.c_double),
+                ("rmax", ctypes.c_double),
+                ("eps", ctypes.c_double),
+                ("theta_min", ctypes.c_double),
+                ("theta_max", ctypes.c_double),
+                ("reserved", ctypes.c_double * 1)]
 
 
 def _libname(base):
@@ -249,8 +262,8 @@ lib.potsynth_geodetic2geocentric.argtypes = [ctypes.c_size_t, c_double_p, c_doub
 lib.potsynth_normal_zonals.restype = ctypes.c_int
 lib.potsynth_normal_zonals.argtypes = [ctypes.POINTER(Ellipsoid_t), ctypes.c_size_t, c_double_p]
 
-lib.potsynth_grav_subtract_normal.restype = ctypes.c_int
-lib.potsynth_grav_subtract_normal.argtypes = [ctypes.c_size_t, ctypes.c_size_t, ctypes.c_size_t, c_double_p,
+lib.potsynth_subtract_normal_field.restype = ctypes.c_int
+lib.potsynth_subtract_normal_field.argtypes = [ctypes.c_size_t, ctypes.c_size_t, ctypes.c_size_t, c_double_p,
                                               ctypes.c_double, ctypes.c_double, ctypes.POINTER(Ellipsoid_t)]
 
 lib.potsynth_normal_gravity.restype = ctypes.c_int
@@ -306,29 +319,34 @@ def strerror(status):
 
 # error handler: the library reports errors through a handler (like GSL); record
 # the first error of each call per thread, so it can be raised as an exception.
-# POTSYNTH_ETOL is not an error (the set-up succeeded): its message is kept, and shown as a
-# RuntimeWarning by warn_pending() once the library call has returned. A warning raised
-# here, inside the C callback, could not become an exception (python -W error) and would be
-# attributed to a line of this package
+# Warnings (POTSYNTH_ETOL of a set-up that succeeded) come through the warning handler:
+# the message is kept, and shown as a RuntimeWarning by warn_pending() once the library
+# call has returned. A warning raised inside the C callback could not become an exception
+# (python -W error) and would be attributed to a line of this package
 _errors = threading.local()
 
 ERROR_HANDLER_T = ctypes.CFUNCTYPE(None, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_int)
 
 
 def _handler(reason, file, line, errno):
-    if errno == POTSYNTH_ETOL:
-        if getattr(_errors, "warnings", None) is None:
-            _errors.warnings = []
-        _errors.warnings.append(reason.decode())
-        return
     if getattr(_errors, "first", None) is None:
         _errors.first = (errno, reason.decode())
 
 
-_handler_c = ERROR_HANDLER_T(_handler)          # keep a reference for the lifetime of the module
+def _warning_handler(reason, file, line, errno):
+    if getattr(_errors, "warnings", None) is None:
+        _errors.warnings = []
+    _errors.warnings.append(reason.decode())
+
+
+_handler_c = ERROR_HANDLER_T(_handler)          # keep references for the lifetime of the module
+_warning_handler_c = ERROR_HANDLER_T(_warning_handler)
 lib.potsynth_set_error_handler.restype = ctypes.c_void_p
 lib.potsynth_set_error_handler.argtypes = [ERROR_HANDLER_T]
 lib.potsynth_set_error_handler(_handler_c)
+lib.potsynth_set_warning_handler.restype = ctypes.c_void_p
+lib.potsynth_set_warning_handler.argtypes = [ERROR_HANDLER_T]
+lib.potsynth_set_warning_handler(_warning_handler_c)
 
 
 def clear_error():

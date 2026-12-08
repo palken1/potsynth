@@ -162,9 +162,16 @@ if(POTSYNTH_WHEEL)
 
   install(TARGETS potsynth LIBRARY DESTINATION potsynth RUNTIME DESTINATION potsynth)
 else()
+  # the soname follows the layout of the public structs (POTSYNTH_ABI), not the version:
+  # a library with another layout cannot be loaded by a program built for this one
+  file(STRINGS include/potsynth.h POTSYNTH_ABI_LINE REGEX "^#define POTSYNTH_ABI +[0-9]+")
+  string(REGEX REPLACE ".*POTSYNTH_ABI +([0-9]+).*" "\\1" POTSYNTH_ABI "${POTSYNTH_ABI_LINE}")
+  if(NOT POTSYNTH_ABI MATCHES "^[0-9]+$")
+    message(FATAL_ERROR "POTSYNTH_ABI not found in include/potsynth.h")
+  endif()
   set_target_properties(potsynth PROPERTIES
     VERSION ${PROJECT_VERSION}
-    SOVERSION ${PROJECT_VERSION_MAJOR})
+    SOVERSION ${POTSYNTH_ABI})
 
   include(GNUInstallDirs)
   install(TARGETS potsynth

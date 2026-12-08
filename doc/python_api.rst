@@ -27,7 +27,7 @@ evaluated. To build and load the library, see :ref:`installation <python-install
 Magnetic models
 ===============
 
-.. py:class:: MagModel(gh, lmax=None, lmin=1, mmax=None, a=6371.2, rmin=None, rmax=None, quantities="B", **options)
+.. py:class:: MagModel(gh, *, lmax=None, lmin=1, mmax=None, a=6371.2, rmin=None, rmax=None, quantities="B", **options)
 
    An internal magnetic field model :math:`\mathbf{B} = -\nabla V`, where :math:`V` is
    given by Schmidt semi-normalized Gauss coefficients (:eq:`mag_potential`), and
@@ -49,7 +49,9 @@ Magnetic models
    :param float rmax: largest radius (km) at which the model will be evaluated, as for
       ``rmin``
    :param options: see :ref:`python-options`
-   :param quantities: ``"B"`` (the field, nT) and/or ``"gradB"`` (the gradient tensor
+   :param quantities: any of ``"B"`` (the field :math:`B_r, B_\theta, B_\phi`, nT),
+      ``"B_r"`` (the radial component alone), ``"B_h"`` (the horizontal components
+      :math:`B_\theta, B_\phi` alone) and ``"gradB"`` (the gradient tensor
       :math:`\nabla\mathbf{B} = -\nabla\nabla V`, nT/km), as a list or a
       comma-separated string
 
@@ -84,14 +86,16 @@ Magnetic models
 
       A dictionary of the parameters chosen during set-up: ``method``, ``w``,
       ``sigma``, ``rho``, ``ncheb``, ``nf1``, ``nf2``, ``nrows``, ``grid_bytes``,
-      ``lmin``, ``lmax``, ``mmax``, ``nfunc``, ``nout`` and ``ncomp``, and the accuracy of
+      ``lmin``, ``lmax``, ``mmax``, ``nfunc``, ``nout`` and ``ncomp``; the range of the
+      model: ``rmin``, ``rmax`` (0 if none was given), ``eps``, ``theta_min`` and
+      ``theta_max``; and the accuracy of
       the set-up: ``err_radial``, ``err_check``, ``eps_claim`` and ``tol_status``, as in
       :c:struct:`potsynth_info`. ``tol_status`` is 0, or the sum of
       ``potsynth.TOL_RADIAL`` and ``potsynth.TOL_CHECK`` for the tolerances that were not
       reached; the set-up then succeeded and gave a ``RuntimeWarning``, and
       ``eps_claim`` is the smallest ``eps`` it supports.
 
-   .. py:classmethod:: from_shc(filename, lmax=0, a=6371.2, rmin=None, rmax=None, **kwargs)
+   .. py:classmethod:: from_shc(filename, *, lmax=0, a=6371.2, rmin=None, rmax=None, **kwargs)
 
       Builds a model from a static Swarm SHC file (see :py:func:`read_shc`), truncated
       at degree ``lmax`` (0 for all degrees). The other
@@ -121,7 +125,7 @@ Magnetic models
 Gravity models
 ==============
 
-.. py:class:: GravModel(coef, GM, a, lmax=None, lmin=0, mmax=None, quantities="V,g", rmin=None, rmax=None, **options)
+.. py:class:: GravModel(coef, GM, a, *, lmax=None, lmin=0, mmax=None, quantities="V,g", rmin=None, rmax=None, **options)
 
    A gravity field model: the gravitational potential :eq:`grav_potential` and the
    acceleration :math:`\mathbf{g} = \nabla V`. Only the synthesis is computed: no
@@ -139,7 +143,8 @@ Gravity models
    :param int lmin: minimum degree, :math:`\ge 0`
    :param int mmax: maximum order; default ``lmax``
    :param quantities: any of ``"V"`` (potential, m\ :sup:`2`/s\ :sup:`2`), ``"g_r"``
-      (radial acceleration, m/s\ :sup:`2`), ``"g"`` (acceleration
+      (radial acceleration, m/s\ :sup:`2`), ``"g_h"`` (horizontal acceleration
+      :math:`g_\theta, g_\phi`), ``"g"`` (acceleration
       :math:`g_r, g_\theta, g_\phi`, m/s\ :sup:`2`) and ``"T"`` (gravity gradient tensor,
       s\ :sup:`-2`; :math:`1\ \mathrm{E} = 10^{-9}` s\ :sup:`-2`), as a list or a
       comma-separated string. Each quantity adds to the set-up time and memory of the
@@ -176,7 +181,7 @@ Gravity models
 
       As for :py:attr:`MagModel.info`.
 
-   .. py:classmethod:: from_gfc(filename, lmax=0, quantities="V,g", rmin=None, rmax=None, **kwargs)
+   .. py:classmethod:: from_gfc(filename, *, lmax=0, quantities="V,g", rmin=None, rmax=None, **kwargs)
 
       Builds a model from an ICGEM ``.gfc`` file (see :py:func:`read_gfc`), with the
       file's :math:`GM` and reference radius, truncated at degree ``lmax`` (0 for all
@@ -281,11 +286,14 @@ Generic models
    :param rfac: per-degree factors :math:`\rho(l)`, length :math:`L+1`, or ``None``
       for 1
 
-.. py:class:: Model(coef, lmin, lmax, functionals, a, rmin=None, rmax=None, mmax=None, names=None, **options)
+.. py:class:: Model(coef, functionals, *, a, lmin, lmax=None, mmax=None, rmin=None, rmax=None, names=None, **options)
 
    A model with user-defined functionals. ``coef`` holds the 4-:math:`\pi` fully
-   normalized coefficients as a vector (see :py:func:`coef_vector`), and ``lmin``
-   may be 0. ``a``, ``rmin`` and ``rmax`` are as for :py:class:`MagModel`, in the
+   normalized coefficients as a vector (see :py:func:`coef_vector`), and ``functionals``
+   is a list of :py:class:`Functional`. The other arguments are given by name: the
+   reference radius ``a`` and the minimum degree ``lmin`` (which may be 0) are required,
+   and ``lmax`` is found from the length of ``coef`` if it is not given. ``a``, ``rmin``
+   and ``rmax`` are as for :py:class:`MagModel`, in the
    unit of the radii; the options are described in :ref:`python-options`. ``names``
    names the functionals (by default ``"f0"``, ``"f1"``, ...).
 
@@ -300,10 +308,10 @@ Generic models
       l = np.arange(L + 1)
       funcs = [potsynth.Functional(rpow=1),                        # sum (a/r)^(l+1) ...
                potsynth.Functional(rpow=2, rfac=l + 1.0)]          # -dV/dr
-      model = potsynth.Model(coef, 0, L, funcs, a, rmin, rmax)
+      model = potsynth.Model(coef, funcs, a=a, lmin=0, lmax=L, rmin=rmin, rmax=rmax)
       V, dV = model(r, theta, phi)
 
-.. py:class:: SetsModel(coef, lmin, lmax, outputs, a=None, rmin=None, rmax=None, mmax=None, radial=None, names=None, **options)
+.. py:class:: SetsModel(coef, outputs, *, lmin, lmax=None, a=None, mmax=None, rmin=None, rmax=None, radial=None, names=None, **options)
 
    A model with several coefficient sets (see :c:func:`potsynth_alloc_sets`): each
    output is a sum of terms, and each term applies one operator to one set. All outputs
@@ -349,12 +357,12 @@ Generic models
       T, O = potsynth.Term, potsynth.Output
       outputs = [O([T(0, "dP"), T(1, "Psin", dphi=1, fac=-1.0)]),     # V_theta
                  O([T(0, "Psin", dphi=1), T(1, "dP")])]               # V_phi
-      model = potsynth.SetsModel(np.stack([b, c]), 1, L, outputs, a, rmin, rmax)
+      model = potsynth.SetsModel(np.stack([b, c]), outputs, lmin=1, lmax=L, a=a, rmin=rmin, rmax=rmax)
 
 Vector fields
 =============
 
-.. py:class:: VshModel(a=None, b=None, c=None, lmax=None, lmin=1, mmax=None, norm="schmidt", quantities="V", radial=None, rmin=None, rmax=None, **options)
+.. py:class:: VshModel(a=None, b=None, c=None, *, lmax=None, lmin=1, mmax=None, norm="schmidt", quantities="V", radial=None, rmin=None, rmax=None, **options)
 
    Vector fields given by vector spherical harmonic coefficients, which need not be
    gradients of a potential (see :ref:`vsh-frontend` for the definition of the fields
@@ -412,7 +420,7 @@ By default the radial dependence of a model is the power of :math:`a/r` of each
 degree. A :py:class:`VshModel` takes its radial functions from the caller (see
 :ref:`radial-functions`).
 
-.. py:class:: Radial(n, func, params=None, rmin=None, rmax=None)
+.. py:class:: Radial(n, func, *, params=None, rmin=None, rmax=None)
 
    ``n`` radial functions :math:`f_j(r)`: a model that uses them has ``n`` coefficient
    sets for each field.
@@ -510,20 +518,25 @@ with the same values, and a point outside the range raises
    the coefficients. The names of the outputs and the requested quantities are
    written next to it, to ``filename + ".json"``.
 
-.. py:function:: read(filename, radial=None, nthreads=0)
+.. py:function:: read(filename, *, radial=None, nthreads=0, chunk=0)
 
-   Reads a model and returns a :py:class:`LoadedModel`. ``radial`` must be the radial
-   functions of a model that was set up with them.
+   Reads a model and returns a :py:class:`LoadedModel`, which is called like the model
+   that was written. ``radial`` must be the radial functions of a model that was set up
+   with them. A file that cannot be read raises :py:exc:`FileError`.
 
 .. py:class:: LoadedModel
 
-   A model read from a file. Calling it with ``(r, theta, phi)`` gives an array of shape
-   ``(nout,) + shape`` with the outputs in the order of the model that was written;
-   :py:meth:`Model.rows` and ``info`` are available. From the file
-   ``filename + ".json"`` written with the model, ``outputs`` names the outputs,
-   ``quantities`` holds the requested quantities and ``model`` the class of the model
-   that was written; without that file ``outputs`` is ``("f0", "f1", ...)`` and the
-   others are ``None``.
+   A model read from a file. Calling it with ``(r, theta, phi)`` returns what the model
+   that was written returned: the named tuple of a :py:class:`MagModel` or
+   :py:class:`GravModel`, an array of shape ``(nexp, nout) + shape`` for a
+   :py:class:`VshModel` (``nexp`` is then an attribute), and an array of shape
+   ``(nout,) + shape`` for the other models. :py:meth:`Model.rows` and ``info`` are
+   available, and ``info`` has the radial range, ``eps`` and the colatitude range of the
+   model. The kind of model comes from the file ``filename + ".json"`` written with it:
+   ``outputs`` names the outputs, ``quantities`` holds the requested quantities and
+   ``model`` the class of the model that was written. Without that file ``outputs`` is
+   ``("f0", "f1", ...)``, the others are ``None``, and an array of shape
+   ``(nout,) + shape`` is returned.
 
 .. _python-options:
 
@@ -558,7 +571,7 @@ An unknown keyword raises ``TypeError``.
 Coefficients
 ============
 
-.. py:function:: coef_vector(C, S, lmin=None, lmax=None, mmax=None)
+.. py:function:: coef_vector(C, S=None, lmin=None, lmax=None, mmax=None)
 
    Builds a coefficient vector from 2-D arrays ``C[l, m]`` (cosine) and ``S[l, m]``
    (sine). ``S`` may be ``None``. By default ``lmin`` is 0 if ``C[0, 0]`` is nonzero and
@@ -579,6 +592,12 @@ Exceptions
 .. py:exception:: PotsynthError
 
    An error reported by the C library. The attribute ``status`` holds the status code.
+
+.. py:exception:: FileError
+
+   Subclass of :py:exc:`PotsynthError` and :py:exc:`OSError`. Raised when a file cannot
+   be opened, read or written, or when its contents are not valid: :py:func:`read_shc`,
+   :py:func:`read_gfc`, :py:func:`read` and ``write``.
 
 .. py:exception:: DomainError
 

@@ -62,12 +62,14 @@ extern "C" {
 #define POTSYNTH_ENOMEM              2 /* memory allocation failed */
 #define POTSYNTH_EDOM                3 /* evaluation point outside valid domain */
 #define POTSYNTH_EUNSUP              4 /* unsupported option (e.g. lmax too large) */
-#define POTSYNTH_ETOL                5 /* requested accuracy not reached: reported once by a set-up
-                                          that succeeds (tol_status, eps_claim of potsynth_info) */
+#define POTSYNTH_ETOL                5 /* requested accuracy not reached: a warning, passed once to the
+                                          warning handler by a set-up that succeeds (tol_status and
+                                          eps_claim of potsynth_info); no function returns it */
+#define POTSYNTH_EFILE               6 /* a file cannot be opened, read or written, or is not valid */
 
 /* tolerances a set-up did not reach (tol_status of potsynth_info) */
-#define POTSYNTH_TOL_RADIAL          1 /* err_radial is above the tolerance of the radial step */
-#define POTSYNTH_TOL_CHECK           2 /* err_check is above eps */
+#define POTSYNTH_TOL_RADIAL          (1 << 0) /* err_radial is above the tolerance of the radial step */
+#define POTSYNTH_TOL_CHECK           (1 << 1) /* err_check is above eps */
 
 /* operators in theta */
 #define POTSYNTH_THETA_P             0 /* Pbar_l^m(cos theta) */
@@ -93,13 +95,21 @@ potsynth_idx()
 with M = min(l,mmax). Entry (l,m), m >= 0 holds the cosine coefficient
 (C_lm or g_l^m), entry (l,-m) the sine coefficient (S_lm or h_l^m).
 
-Input conditions: 0 <= lmin <= l, |m| <= min(l,mmax); use signed arguments
+Input conditions: lmin <= l, |m| <= min(l,mmax)
 */
-#define potsynth_idx(l, m, lmin, mmax) ( ((lmin) <= (mmax)) ? \
-                                           ( ((l) <= (mmax)) ? \
-                                               (l)*((l)+1) + (m) - (lmin)*(lmin) : \
-                                               (l)*(2*(mmax)+1) + (m) - (mmax)*(mmax) - (lmin)*(lmin) ) \
-                                         : ( ((l)-(lmin))*(2*(mmax)+1) + (m) + (mmax) ) )
+static inline size_t
+potsynth_idx(const size_t l, const long m, const size_t lmin, const size_t mmax)
+{
+  if (lmin <= mmax)
+    {
+      if (l <= mmax)
+        return (size_t) ((long) (l * (l + 1) - lmin * lmin) + m);
+
+      return (size_t) ((long) (l * (2 * mmax + 1) - mmax * mmax - lmin * lmin) + m);
+    }
+
+  return (size_t) ((long) ((l - lmin) * (2 * mmax + 1) + mmax) + m);
+}
 
 typedef struct
 {
@@ -210,9 +220,14 @@ typedef struct
                            error is known */
   int tol_status;       /* 0, or the sum of the POTSYNTH_TOL_xxx of the tolerances that were not
                            reached. The set-up then succeeded and reported POTSYNTH_ETOL once
-                           through the error handler */
+                           through the warning handler */
   int reserved_i;       /* zero */
-  double reserved[6];   /* zero; room for later fields */
+  double rmin;          /* radial range of the evaluation points given at set-up (0 and 0 if */
+  double rmax;          /* none was given: direct method only), also of a model read from a file */
+  double eps;           /* requested accuracy */
+  double theta_min;     /* colatitude range of the evaluation points (radians): 0 and pi unless */
+  double theta_max;     /* a range was given */
+  double reserved[1];   /* zero; room for a later field */
 } potsynth_info;
 
 /*
@@ -226,7 +241,19 @@ typedef struct
 typedef struct potsynth_workspace potsynth_workspace;
 typedef struct potsynth_eval_workspace potsynth_eval_workspace;
 
-/* error handler, called by all functions on error before returning */
+/*
+ * Error handler: called by every function on an error, before it returns its error code
+ * (or NULL). The default handler prints the error to stderr and does not abort.
+ *
+ * Warning handler (same type): called by a function that succeeds but has something to
+ * report, at present only POTSYNTH_ETOL of a set-up. The default handler prints to stderr.
+ * An error handler is never called for a call that succeeds.
+ *
+ * reason is valid only during the call of the handler. Both handlers are global to the
+ * process: set them before other threads use the library. potsynth_set_xxx_handler(NULL)
+ * restores the default handler, and potsynth_set_xxx_handler_off() silences the reports;
+ * both return the previous handler.
+ */
 typedef void potsynth_error_handler_t(const char * reason, const char * file, int line,
                                       int potsynth_errno);
 
@@ -237,6 +264,8 @@ typedef void potsynth_error_handler_t(const char * reason, const char * file, in
 /* error.c */
 POTSYNTH_API potsynth_error_handler_t * potsynth_set_error_handler(potsynth_error_handler_t * new_handler);
 POTSYNTH_API potsynth_error_handler_t * potsynth_set_error_handler_off(void);
+POTSYNTH_API potsynth_error_handler_t * potsynth_set_warning_handler(potsynth_error_handler_t * new_handler);
+POTSYNTH_API potsynth_error_handler_t * potsynth_set_warning_handler_off(void);
 POTSYNTH_API const char * potsynth_strerror(const int potsynth_errno);
 POTSYNTH_API const char * potsynth_version(void);
 POTSYNTH_API int potsynth_abi(void);
@@ -264,6 +293,7 @@ POTSYNTH_API potsynth_workspace * potsynth_read(const char * filename, const pot
                                                 const int nthreads);
 
 /* frame.c */
+POTSYNTH_API void potsynth_vector_rtp2nec(const size_t n, double * V);
 POTSYNTH_API void potsynth_tensor_rtp2nec(const size_t n, double * T);
 POTSYNTH_API void potsynth_tensor_rtp2xyz(const size_t n, const double * theta, const double * phi, double * T);
 

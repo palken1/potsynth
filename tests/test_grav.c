@@ -157,46 +157,46 @@ test_gfc_errors(void)
 
   test_gfc_write("modelname X\nearth_gravity_constant 3.986e14\nradius 6378136.3\nmax_degree 4\n"
                  "gfc 0 0 1.0 0.0\n");
-  test_gfc_fail("missing end_of_head", 0, POTSYNTH_EINVAL);
+  test_gfc_fail("missing end_of_head", 0, POTSYNTH_EFILE);
 
   test_gfc_write("modelname X\nradius 6378136.3\nmax_degree 4\nend_of_head\ngfc 0 0 1.0 0.0\n");
-  test_gfc_fail("missing earth_gravity_constant", 0, POTSYNTH_EINVAL);
+  test_gfc_fail("missing earth_gravity_constant", 0, POTSYNTH_EFILE);
 
   test_gfc_write("product_type topography\nearth_gravity_constant 3.986e14\nradius 6378136.3\n"
                  "max_degree 4\nend_of_head\ngfc 0 0 1.0 0.0\n");
-  test_gfc_fail("product_type topography", 0, POTSYNTH_EINVAL);
+  test_gfc_fail("product_type topography", 0, POTSYNTH_EFILE);
 
   test_gfc_write_model("norm                     semi_normalized\n", c00);
-  test_gfc_fail("unknown norm", 0, POTSYNTH_EINVAL);
+  test_gfc_fail("unknown norm", 0, POTSYNTH_EFILE);
 
   test_gfc_write_model("", "gfc 0 0 1.0 0.0\ngfct 2 0 -4.8e-4 0.0 0.0 0.0 20050101.0000\n");
   test_gfc_fail("time-variable model", 0, POTSYNTH_EUNSUP);
 
   test_gfc_write_model("", "gfc 0 0 1.0 0.0\ngfc 2 1 1.0e-9 1.0e-9\ngfc 2 1 1.0e-9 1.0e-9\n");
-  test_gfc_fail("duplicate coefficient", 0, POTSYNTH_EINVAL);
+  test_gfc_fail("duplicate coefficient", 0, POTSYNTH_EFILE);
 
   test_gfc_write_model("", "gfc 0 0 1.0 0.0\ngfc 2 3 1.0e-9 1.0e-9\n");
-  test_gfc_fail("order > degree", 0, POTSYNTH_EINVAL);
+  test_gfc_fail("order > degree", 0, POTSYNTH_EFILE);
 
   test_gfc_write_model("", "gfc 0 0 1.0 0.0\ngfc 5 0 1.0e-9 0.0\n");
-  test_gfc_fail("degree > max_degree", 0, POTSYNTH_EINVAL);
+  test_gfc_fail("degree > max_degree", 0, POTSYNTH_EFILE);
 
   test_gfc_write_model("", "gfc 0 0 1.0 0.0\ngfc 2 0 abc 0.0\n");
-  test_gfc_fail("non-numeric coefficient", 0, POTSYNTH_EINVAL);
+  test_gfc_fail("non-numeric coefficient", 0, POTSYNTH_EFILE);
 
   test_gfc_write_model("", "gfc 0 0 1.0 0.0\ngfc 2 0 -4.8e-4\n");
-  test_gfc_fail("missing S column", 0, POTSYNTH_EINVAL);
+  test_gfc_fail("missing S column", 0, POTSYNTH_EFILE);
 
   test_gfc_write_model("", "gfc 0 0 1.0 0.0\ngfc 2 0 -4.8e-4 1.0e-9\n");
-  test_gfc_fail("nonzero S for m = 0", 0, POTSYNTH_EINVAL);
+  test_gfc_fail("nonzero S for m = 0", 0, POTSYNTH_EFILE);
 
   test_gfc_write_model("", "gfc 0 0 1.0 0.0\nxyz 2 0 -4.8e-4 0.0\n");
-  test_gfc_fail("unknown keyword", 0, POTSYNTH_EINVAL);
+  test_gfc_fail("unknown keyword", 0, POTSYNTH_EFILE);
 
   /* a file without a coefficient of its maximum degree is incomplete (cut short); it can
    * still be read up to a degree that it has */
   test_gfc_write_model("", "gfc 0 0 1.0 0.0\ngfc 2 0 -4.8e-4 0.0\n");
-  test_gfc_fail("no coefficient of the maximum degree", 0, POTSYNTH_EINVAL);
+  test_gfc_fail("no coefficient of the maximum degree", 0, POTSYNTH_EFILE);
   {
     potsynth_gfc * g2;
 
@@ -224,7 +224,7 @@ test_gfc_errors(void)
 
     snprintf(buf, sizeof(buf), "radius of the Earth as given below\n%s", head);
     test_gfc_write(buf);
-    test_gfc_fail("keyword with an invalid value in a header without begin_of_head", 0, POTSYNTH_EINVAL);
+    test_gfc_fail("keyword with an invalid value in a header without begin_of_head", 0, POTSYNTH_EFILE);
   }
 
   /* a decimal comma as the decimal character of the locale: read as in the C locale */
@@ -250,7 +250,7 @@ test_gfc_errors(void)
   test_gfc_fail("lmax > max_degree", 5, POTSYNTH_EINVAL);
 
   remove(TEST_GFC_FILE);
-  test_gfc_fail("missing file", 0, POTSYNTH_EINVAL);
+  test_gfc_fail("missing file", 0, POTSYNTH_EFILE);
 }
 
 /* point mass and J2 field against closed forms */
@@ -452,13 +452,21 @@ test_grav_model(void)
   /* each quantity set gives the same values as the full set */
   {
     const int qs[] = { POTSYNTH_GRAV_V, POTSYNTH_GRAV_GR, POTSYNTH_GRAV_V | POTSYNTH_GRAV_GR,
-                       POTSYNTH_GRAV_G, POTSYNTH_GRAV_GR | POTSYNTH_GRAV_G };
-    const size_t nq[] = { 1, 1, 2, 3, 3 };
-    const size_t first[] = { 0, 1, 0, 1, 1 };
+                       POTSYNTH_GRAV_G, POTSYNTH_GRAV_GR | POTSYNTH_GRAV_GH, POTSYNTH_GRAV_GH };
+    const size_t nq[] = { 1, 1, 2, 3, 3, 2 };
+    const size_t first[] = { 0, 1, 0, 1, 1, 2 };
     size_t k;
 
+    /* the acceleration is the union of its radial and horizontal parts */
+    ps_test_int(POTSYNTH_GRAV_G, POTSYNTH_GRAV_GR | POTSYNTH_GRAV_GH, "grav: G = GR | GH");
+    ps_test_int(POTSYNTH_MAG_B, POTSYNTH_MAG_BR | POTSYNTH_MAG_BH, "mag: B = BR | BH");
+    ps_test_int((int) potsynth_mag_nout(POTSYNTH_MAG_BR), 1, "mag: nout of BR");
+    ps_test_int((int) potsynth_mag_nout(POTSYNTH_MAG_BH), 2, "mag: nout of BH");
+    ps_test_int((int) potsynth_mag_nout(POTSYNTH_MAG_BH | POTSYNTH_MAG_GRADB), 8, "mag: nout of BH and GRADB");
+    ps_test_int((int) potsynth_mag_nout(POTSYNTH_MAG_GRADB << 1), 0, "mag: unknown flag");
+
     params.method = POTSYNTH_METHOD_DIRECT;
-    for (k = 0; k < 5; ++k)
+    for (k = 0; k < 6; ++k)
       {
         potsynth_workspace * wq = potsynth_grav_alloc(0, L, L, coef, GM, a, rmin, rmax, qs[k], &params);
         potsynth_eval_workspace * ewq = potsynth_eval_alloc(0, wq);

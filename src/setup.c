@@ -21,6 +21,21 @@ potsynth_default_parameters()
   Return default parameters
 */
 
+/* 1 if a reserved field of the parameters is not zero */
+static int
+parameters_reserved(const potsynth_parameters * p)
+{
+  size_t k;
+
+  for (k = 0; k < sizeof(p->reserved) / sizeof(p->reserved[0]); ++k)
+    {
+      if (p->reserved[k] != 0.0)
+        return 1;
+    }
+
+  return 0;
+}
+
 potsynth_parameters
 potsynth_default_parameters(void)
 {
@@ -334,6 +349,12 @@ potsynth_alloc_setp(const size_t lmin, const size_t lmax, const size_t mmax,
        * the grid size computable (NaN fails the comparisons written with !) */
       POTSYNTH_ERROR_NULL ("invalid parameters (eps, sigma, w, rank_tol or nthreads)", POTSYNTH_EINVAL);
     }
+  else if (parameters_reserved(&p))
+    {
+      /* or a later version could not give the fields a meaning */
+      POTSYNTH_ERROR_NULL ("the reserved fields of the parameters must be zero: start from "
+                           "potsynth_default_parameters()", POTSYNTH_EINVAL);
+    }
   else if (p.method != POTSYNTH_METHOD_AUTO && p.method != POTSYNTH_METHOD_FAST &&
            p.method != POTSYNTH_METHOD_DIRECT)
     {
@@ -593,7 +614,7 @@ potsynth_alloc_setp(const size_t lmin, const size_t lmax, const size_t mmax,
                               "above eps;", w->check_err);
               snprintf(msg + n, sizeof(msg) - (size_t) n, " the set-up supports eps = %.3g "
                        "(eps_claim of potsynth_get_info())", claim);
-              potsynth_error(msg, __FILE__, __LINE__, POTSYNTH_ETOL);
+              potsynth_warning(msg, __FILE__, __LINE__, POTSYNTH_ETOL);
             }
         }
     }
@@ -853,6 +874,11 @@ potsynth_get_info(potsynth_info * info, const potsynth_workspace * w)
     }
 
   info->ncomp = w->ncomp;
+  info->rmin = w->rmin;
+  info->rmax = w->rmax;
+  info->eps = w->params.eps;
+  info->theta_min = w->th_lo;
+  info->theta_max = w->th_hi;
 
   return POTSYNTH_SUCCESS;
 }

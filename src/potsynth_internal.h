@@ -300,6 +300,7 @@ int potsynth_direct_block(const size_t nb, const double * r, const double * thet
 
 /* error.c */
 void potsynth_error(const char * reason, const char * file, int line, int potsynth_errno);
+void potsynth_warning(const char * reason, const char * file, int line, int potsynth_errno);
 
 /* fast.c */
 int potsynth_fast_init(potsynth_workspace * w);

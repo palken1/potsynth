@@ -36,17 +36,17 @@ potsynth_grav_nout(const int quantities)
 {
   size_t n = 0;
 
-  if (quantities <= 0 ||
-      (quantities & ~(POTSYNTH_GRAV_V | POTSYNTH_GRAV_GR | POTSYNTH_GRAV_G | POTSYNTH_GRAV_T)))
+  if (quantities <= 0 || (quantities & ~(POTSYNTH_GRAV_V | POTSYNTH_GRAV_G | POTSYNTH_GRAV_T)))
     return 0;
 
   if (quantities & POTSYNTH_GRAV_V)
     ++n;
 
-  if (quantities & POTSYNTH_GRAV_G)
-    n += 3;
-  else if (quantities & POTSYNTH_GRAV_GR)
+  if (quantities & POTSYNTH_GRAV_GR)
     ++n;
+
+  if (quantities & POTSYNTH_GRAV_GH)
+    n += 2;
 
   if (quantities & POTSYNTH_GRAV_T)
     n += 6;
@@ -68,15 +68,15 @@ Inputs: lmin       - minimum SH degree (>= 0)
         a          - reference radius (m)
         rmin       - minimum radius of evaluation points (m), fast method
         rmax       - maximum radius of evaluation points (m), fast method
-        quantities - POTSYNTH_GRAV_xxx flags (V, GR, G, T)
+        quantities - POTSYNTH_GRAV_xxx flags (V, GR, GH, G = GR | GH, T)
         params     - parameters, or NULL for defaults
 
 Return: pointer to workspace, or NULL on error
 
 Notes:
 1) Evaluate with potsynth_eval(), with r in m. The outputs are, in this
-order and as selected by quantities: V (m^2/s^2), g_r (m/s^2), and g_theta,
-g_phi (m/s^2, with POTSYNTH_GRAV_G), then the gradient tensor T_rr, T_rt,
+order and as selected by quantities: V (m^2/s^2), g_r (m/s^2, POTSYNTH_GRAV_GR),
+g_theta, g_phi (m/s^2, POTSYNTH_GRAV_GH), then the gradient tensor T_rr, T_rt,
 T_rp, T_tt, T_tp, T_pp (1/s^2, with POTSYNTH_GRAV_T). g_r is negative
 (pointing towards the center), g_theta is positive southwards
 
@@ -148,7 +148,7 @@ potsynth_grav_alloc(const size_t lmin, const size_t lmax, const size_t mmax, con
     }
 
   /* g_r */
-  if (quantities & (POTSYNTH_GRAV_GR | POTSYNTH_GRAV_G))
+  if (quantities & POTSYNTH_GRAV_GR)
     {
       func[c].rpow = 2;
       func[c].rfac = rfac_r;
@@ -157,7 +157,7 @@ potsynth_grav_alloc(const size_t lmin, const size_t lmax, const size_t mmax, con
       ++c;
     }
 
-  if (quantities & POTSYNTH_GRAV_G)
+  if (quantities & POTSYNTH_GRAV_GH)
     {
       /* g_theta */
       func[c].rpow = 2;

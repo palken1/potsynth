@@ -184,7 +184,7 @@ main(int argc, char * argv[])
           ndirect, err, err / bmax);
 
   /* 6. NEC components of the first few points */
-  potsynth_mag_rtp2nec(n, B);
+  potsynth_vector_rtp2nec(n, B);
 
   printf("      r [km]   colat [deg]  lon [deg]      B_N [nT]      B_E [nT]      B_C [nT]\n");
   for (i = 0; i < 4; ++i)

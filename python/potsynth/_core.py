@@ -1,6 +1,7 @@
 """
 Generic potential-field synthesis: functionals of an internal potential.
 """
+import collections
 import ctypes
 import json
 import os
@@ -32,11 +33,18 @@ class DomainError(PotsynthError, ValueError):
     r <= 0, or, for the fast method, r outside [rmin, rmax])."""
 
 
+class FileError(PotsynthError, OSError):
+    """A file cannot be opened, read or written, or its contents are not valid (the
+    readers of SHC and .gfc files, and model files)."""
+
+
 def _raise(status, what):
     """Raise the first error recorded by the library error handler (or status)."""
     status, reason = _lib.last_error(status)
     if status == _lib.POTSYNTH_EDOM:
         raise DomainError(status, what, reason)
+    if status == _lib.POTSYNTH_EFILE:
+        raise FileError(status, what, reason)
     raise PotsynthError(status, what, reason)
 
 
@@ -72,7 +80,7 @@ def idx(l, m, lmin, mmax):
     return (l - lmin) * (2 * mmax + 1) + m + mmax
 
 
-def coef_vector(C, S, lmin=None, lmax=None, mmax=None):
+def coef_vector(C, S=None, lmin=None, lmax=None, mmax=None):
     """Build a coefficient vector from arrays C[l, m] (cosine) and S[l, m] (sine),
     for example Gauss coefficients g[l, m], h[l, m].
 
@@ -229,6 +237,26 @@ def _names(names, n, what):
     return names
 
 
+_RESULT_TYPES = {}
+
+
+def _result_type(base, names):
+    """The named tuple class of a front-end for the outputs `names` (e.g. "MagField" with
+    B_r, B_theta, B_phi): one class for each set of names, so that results compare and
+    unpickle in any process (they are rebuilt by _result())."""
+    key = (base, tuple(names))
+    if key not in _RESULT_TYPES:
+        fields = collections.namedtuple(base, names)
+        _RESULT_TYPES[key] = type(base, (fields,), {
+            "__slots__": (), "__module__": __name__,
+            "__reduce__": lambda self: (_result, (base, tuple(names), tuple(self)))})
+    return _RESULT_TYPES[key]
+
+
+def _result(base, names, values):
+    return _result_type(base, names)(*values)
+
+
 def _sidecar(filename):
     return os.fsdecode(filename) + ".json"
 
@@ -279,7 +307,7 @@ class Radial:
         range of a model that uses them
     """
 
-    def __init__(self, n, func, params=None, rmin=None, rmax=None):
+    def __init__(self, n, func, *, params=None, rmin=None, rmax=None):
         if n < 1:
             raise ValueError("n must be at least 1")
         self.n = int(n)
@@ -495,13 +523,20 @@ class _Evaluator:
 
 class LoadedModel(_Evaluator):
     """A model read from a file (potsynth.read()). Calling it with (r, theta, phi)
-    returns an array of shape (number of outputs,) + shape of the points, in the
-    order of the outputs of the model that was written. outputs names them (from the
-    file filename + ".json" written with the model; f0, f1, ... without it), model is
-    the class of the model that was written and quantities its requested quantities
-    (None if unknown)."""
+    returns what the model that was written returned: a named tuple for a MagModel or
+    a GravModel, an array of shape (nexp, nout) + shape of the points for a VshModel,
+    and an array of shape (number of outputs,) + shape of the points otherwise.
 
-    def __init__(self, filename, radial=None, nthreads=0, chunk=0):
+    The kind of model and the names of its outputs are in the file filename + ".json"
+    written with the model. Without that file the outputs are named f0, f1, ... and an
+    array of shape (number of outputs,) + shape of the points is returned.
+
+    outputs names the outputs, model is the class of the model that was written and
+    quantities its requested quantities (None if unknown); nexp is the number of fields
+    of a VshModel. info has the radial range (rmin, rmax), eps and the colatitude range
+    of the model."""
+
+    def __init__(self, filename, *, radial=None, nthreads=0, chunk=0):
         self._radial = radial          # keeps the C structures of the radial functions alive
         _lib.clear_error()
         _reset_radial(radial)
@@ -525,17 +560,27 @@ class LoadedModel(_Evaluator):
         self.model = meta.get("model") if outputs is not None else None
         q = meta.get("quantities") if outputs is not None else None
         self.quantities = None if q is None else tuple(q)
-        if nexp > 1:
+        if self.model == "VshModel" or nexp > 1:
             self.nexp = nexp
+        self._result = None
+        if self.model in ("MagModel", "GravModel"):
+            self._result = _result_type("MagField" if self.model == "MagModel" else "GravField", self.outputs)
 
     def __call__(self, r, theta, phi):
-        return self._evaluate(r, theta, phi)
+        out = self._evaluate(r, theta, phi)
+        if self._result is not None:
+            return self._result(*out)
+        if self.model == "VshModel":
+            return out.reshape((self.nexp, len(self.outputs)) + out.shape[1:])
+        return out
 
 
-def read(filename, radial=None, nthreads=0):
-    """Read a model written with the write() method of a model. radial: the radial
-    functions of a model that was set up with them (the same as at set-up)."""
-    return LoadedModel(filename, radial=radial, nthreads=nthreads)
+def read(filename, *, radial=None, nthreads=0, chunk=0):
+    """Read a model written with the write() method of a model; calling the result
+    returns what the model that was written returned (see LoadedModel). radial: the
+    radial functions of a model that was set up with them (the same as at set-up);
+    nthreads: OpenMP threads (0 = all); chunk: points per internal chunk (0 = default)."""
+    return LoadedModel(filename, radial=radial, nthreads=nthreads, chunk=chunk)
 
 
 class Model(_Evaluator):
@@ -543,11 +588,16 @@ class Model(_Evaluator):
 
     Parameters
     ----------
-    coef : 1-D array, 4-pi fully normalised coefficients in the layout of idx()
+    coef : 1-D array, 4-pi fully normalized coefficients in the layout of idx()
            (see coef_vector()), length nlm(lmin, lmax, mmax)
-    lmin, lmax, mmax : degree range and maximum order (mmax defaults to lmax)
     functionals : list of Functional
+
+    The other arguments are given by name:
+
     a : reference radius (same unit as r)
+    lmin : minimum degree
+    lmax, mmax : maximum degree and order (lmax is found from the length of coef if
+           None; mmax defaults to lmax)
     rmin, rmax : radial range of the evaluation points (required by the fast method;
            default: none, i.e. direct method only)
     names : names of the functionals (default f0, f1, ...), as model.outputs
@@ -557,8 +607,8 @@ class Model(_Evaluator):
     same values with shape (broadcast shape) + (len(functionals),).
     """
 
-    def __init__(self, coef, lmin, lmax, functionals, a, rmin=None, rmax=None, mmax=None, names=None,
-                 **options):
+    def __init__(self, coef, functionals, *, a, lmin, lmax=None, mmax=None, rmin=None, rmax=None,
+                 names=None, **options):
         names = _names(names, len(functionals), "functionals")
         coef, lmax, mmax = _coefficients(coef, lmin, lmax, mmax)
         rmin, rmax = _range(rmin, rmax)
@@ -629,11 +679,14 @@ class SetsModel(_Evaluator):
 
     Parameters
     ----------
-    coef : array of shape (nset, nlm), 4-pi fully normalised coefficients of each set
+    coef : array of shape (nset, nlm), 4-pi fully normalized coefficients of each set
            in the layout of idx(), nlm = nlm(lmin, lmax, mmax)
-    lmin, lmax, mmax : degree range and maximum order (lmax from nlm if None; mmax
-           defaults to lmax)
     outputs : list of Output
+
+    The other arguments are given by name:
+
+    lmin : minimum degree
+    lmax, mmax : maximum degree and order (lmax from nlm if None; mmax defaults to lmax)
     a : reference radius (same unit as r); required unless radial functions are given
            (then not used)
     rmin, rmax : radial range of the evaluation points (required by the fast method;
@@ -646,8 +699,8 @@ class SetsModel(_Evaluator):
     (len(outputs),) + broadcast shape of the inputs; rows() as for Model.
     """
 
-    def __init__(self, coef, lmin, lmax, outputs, a=None, rmin=None, rmax=None, mmax=None, radial=None,
-                 names=None, **options):
+    def __init__(self, coef, outputs, *, lmin, lmax=None, a=None, mmax=None, rmin=None, rmax=None,
+                 radial=None, names=None, **options):
         names = _names(names, len(outputs), "outputs")
         if a is None:
             if radial is None:

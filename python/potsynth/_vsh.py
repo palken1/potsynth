@@ -8,7 +8,7 @@ import numpy as np
 
 from . import _lib
 from ._lib import lib
-from .core import OPTIONS_DOC, _coefficients, _Evaluator, _options, _quantity_list, _raise_radial, _reset_radial
+from ._core import OPTIONS_DOC, _coefficients, _Evaluator, _options, _quantity_list, _raise_radial, _reset_radial
 
 _NORMS = {"full": _lib.VSH_NORM_FULL, "schmidt": _lib.VSH_NORM_SCHMIDT}
 _QUANTITIES = {"V": (_lib.VSH_V, ("V_r", "V_theta", "V_phi")),
@@ -57,6 +57,9 @@ class VshModel(_Evaluator):
         (nexp, nrad, nlm), with nexp the number of fields, nrad the number of radial
         functions and nlm = nlm(lmin, lmax, mmax). (nexp, nlm) is accepted for
         nrad = 1, and (nlm,) for one field
+
+    The other arguments are given by name:
+
     lmax, lmin, mmax : degree range and maximum order (lmax is found from nlm if None;
         mmax defaults to lmax)
     norm : "schmidt" (Schmidt semi-normalized P_l^m) or "full" (4-pi fully normalized)
@@ -80,7 +83,7 @@ class VshModel(_Evaluator):
     the basis functions of a fit, the rows of its design matrix.
     """
 
-    def __init__(self, a=None, b=None, c=None, lmax=None, lmin=1, mmax=None, norm="schmidt",
+    def __init__(self, a=None, b=None, c=None, *, lmax=None, lmin=1, mmax=None, norm="schmidt",
                  quantities="V", radial=None, rmin=None, rmax=None, **options):
         flags, names = _flags(quantities)
         if norm not in _NORMS:

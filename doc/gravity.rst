@@ -19,7 +19,7 @@ and geocentric latitude in the formulas is neglected. Ellipsoidal corrections,
 topographic effects and tide-system conversions are not included.
 
 The examples are in Python; the C functions have the same names with the ``potsynth_``
-prefix (see :ref:`c-geodesy`).
+prefix, with ``2`` for ``_to_`` (``potsynth_geodetic2geocentric``; see :ref:`c-geodesy`).
 
 Coordinates
 ===========

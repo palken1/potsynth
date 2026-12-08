@@ -10,7 +10,7 @@ import numpy as np
 
 from . import _lib
 from ._lib import lib
-from .core import _raise, nlm
+from ._core import _raise, nlm
 
 
 @dataclass(frozen=True)
@@ -85,8 +85,8 @@ def subtract_normal_field(coef, GM, a, lmin=0, lmax=None, mmax=None, ellipsoid=W
         raise ValueError(f"coef has length {coef.size}, expected {nlm(lmin, lmax, mmax)}")
     e = ellipsoid._c()
     _lib.clear_error()
-    _check(lib.potsynth_grav_subtract_normal(lmin, lmax, mmax, coef.ctypes.data_as(_lib.c_double_p),
-                                             GM, a, ctypes.byref(e)), "potsynth_grav_subtract_normal")
+    _check(lib.potsynth_subtract_normal_field(lmin, lmax, mmax, coef.ctypes.data_as(_lib.c_double_p),
+                                             GM, a, ctypes.byref(e)), "potsynth_subtract_normal_field")
     return coef
 
 

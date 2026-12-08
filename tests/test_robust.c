@@ -109,6 +109,20 @@ test_robust(void)
    * thread, the model's, and more than the model was set up with */
   ps_test(strcmp(potsynth_version(), TEST_PROJECT_VERSION) != 0, "robust: version string");
   ps_test_int(potsynth_abi(), POTSYNTH_ABI, "robust: ABI of the library and the headers");
+
+  /* a NULL handler restores the default one (as in GSL), and the setters return the
+   * previous handler */
+  {
+    potsynth_error_handler_t * h0 = potsynth_set_error_handler(NULL);
+    potsynth_error_handler_t * h1 = potsynth_set_error_handler(test_error_handler);
+    potsynth_error_handler_t * w0 = potsynth_set_warning_handler(NULL);
+    potsynth_error_handler_t * w1 = potsynth_set_warning_handler_off();
+
+    ps_test(h0 != test_error_handler, "robust: set_error_handler returns the previous handler");
+    ps_test(h1 == NULL || h1 == test_error_handler, "robust: NULL restores the default error handler");
+    ps_test(w0 == NULL, "robust: set_warning_handler returns the previous handler");
+    ps_test(w1 == NULL || w1 == w0, "robust: NULL restores the default warning handler");
+  }
   params.nthreads = 2;
   w = potsynth_mag_alloc(1, L, L, gh, a, rmin, rmax, POTSYNTH_MAG_B, &params);
   params.nthreads = 0;
@@ -159,6 +173,13 @@ test_robust(void)
   params.sigma = 1.0e6;
   ps_test(potsynth_mag_alloc(1, L, L, gh, a, rmin, rmax, POTSYNTH_MAG_B, &params) != NULL, "robust: sigma 1e6 rejected");
   ps_test_int(test_last_error(), POTSYNTH_EINVAL, "robust: sigma out of range error code");
+  /* the reserved fields must be zero, as potsynth_default_parameters() leaves them */
+  params.sigma = 0.0;
+  params.reserved[3] = 1.0;
+  ps_test(potsynth_mag_alloc(1, L, L, gh, a, rmin, rmax, POTSYNTH_MAG_B, &params) != NULL,
+          "robust: nonzero reserved parameter rejected");
+  ps_test_int(test_last_error(), POTSYNTH_EINVAL, "robust: nonzero reserved parameter error code");
+  params.reserved[3] = 0.0;
   test_last_error();
   params.sigma = 1.0;
   w = potsynth_mag_alloc(1, L, L, gh, a, rmin, rmax, POTSYNTH_MAG_B, &params);
@@ -322,11 +343,12 @@ test_robust(void)
   params.method = POTSYNTH_METHOD_FAST;
 
   /* a model file with damaged sizes is refused: window wider than the stored rows, and
-   * a grid size that overflows. Header: 8 bytes magic, 8 byte order mark, 17 unsigned
-   * (nrows is the 11th, ncols the 12th), then 4 signed (row_lo, row_hi, col_lo, col_hi) */
+   * a grid size that overflows. Header: 8 bytes magic, 8 byte order mark, 24 unsigned
+   * (nrows is the 11th, ncols the 12th; the last 7 are reserved), then 4 signed (row_lo,
+   * row_hi, col_lo, col_hi) */
   {
     char name[1024];
-    const long hu = 16, hi = 16 + 17 * 8;
+    const long hu = 16, hi = 16 + 24 * 8;
 
     test_io_name(name, sizeof(name));
     w = potsynth_mag_alloc(1, L, L, gh, a, rmin, rmax, POTSYNTH_MAG_B, &params);
@@ -354,7 +376,7 @@ test_robust(void)
         test_last_error();
         w2 = potsynth_read(name, NULL, 1);
         ps_test(w2 != NULL, "robust: file with fewer rows than the window refused");
-        ps_test_int(test_last_error(), POTSYNTH_EINVAL, "robust: damaged file error code");
+        ps_test_int(test_last_error(), POTSYNTH_EFILE, "robust: damaged file error code");
         if (w2)
           potsynth_free(w2);
 

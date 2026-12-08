@@ -80,11 +80,15 @@ First public release.
 - `err_radial` and `err_check` in `potsynth_info`: the error bound of the radial basis
   and the largest error of the window check after set-up.
 - A set-up that does not reach a tolerance (the floor of the radial bound, or a check
-  above `eps`) succeeds and says so: `POTSYNTH_ETOL` is reported once through the error
-  handler (a warning with the default handler), and `potsynth_info` has `tol_status`
-  (`POTSYNTH_TOL_RADIAL`, `POTSYNTH_TOL_CHECK`) and `eps_claim`, the smallest eps the
-  set-up supports. The two fields take the place of reserved space; the size of
-  `potsynth_info` is unchanged.
+  above `eps`) succeeds and says so: `POTSYNTH_ETOL` is reported once through the warning
+  handler, and `potsynth_info` has `tol_status` (`POTSYNTH_TOL_RADIAL`,
+  `POTSYNTH_TOL_CHECK`) and `eps_claim`, the smallest eps the set-up supports.
+- Errors and warnings have separate handlers (`potsynth_set_error_handler`,
+  `potsynth_set_warning_handler`), so that an error handler is only called for a call
+  that fails; `NULL` restores the default handler, as in GSL. `POTSYNTH_EFILE`: a file
+  cannot be opened, read or written, or is not valid.
+- `potsynth_info` has the range of a model (`rmin`, `rmax`, `eps`, `theta_min`,
+  `theta_max`), also for a model read from a file.
 - In a model with several coefficient sets, the parts of a functional with the same
   operator are combined before their power is taken, so that sets that nearly cancel
   (e.g. the difference of two epochs) get the radial basis and window of their sum, not
@@ -130,13 +134,20 @@ First public release.
 - Interface for the release: `potsynth_version()` and `potsynth_abi()` report the
   library's version and the layout of its public structures (`POTSYNTH_ABI`), and the
   Python package refuses a library of another layout; `potsynth_parameters` and
-  `potsynth_info` end in reserved space (zeroed by `potsynth_default_parameters`), so
-  that fields can be added without changing their size;
+  `potsynth_info` end in reserved space (zeroed by `potsynth_default_parameters`; the
+  reserved parameters must be zero), so that fields can be added without changing their
+  size, and the header of a model file has reserved values; the soname of the shared
+  library follows `POTSYNTH_ABI`; `potsynth_idx` is an inline function;
   `potsynth_eval_set_threads` sets the threads of one evaluation workspace (0: those of
   the model).
 
 ### Front-ends
 
+- The quantity flags of the three front-ends follow one scheme: a vector is the union
+  of its radial and its horizontal part, each of which can be requested alone
+  (`POTSYNTH_MAG_B = POTSYNTH_MAG_BR | POTSYNTH_MAG_BH`, `POTSYNTH_GRAV_G =
+  POTSYNTH_GRAV_GR | POTSYNTH_GRAV_GH`, `POTSYNTH_VSH_V = POTSYNTH_VSH_VR |
+  POTSYNTH_VSH_VH`; `"B_r"`, `"B_h"`, `"g_r"`, `"g_h"`, `"V_r"`, `"V_h"` in Python).
 - Magnetic (`potsynth_mag.h`): B and its gradient tensor grad B from Schmidt
   semi-normalized Gauss coefficients; Swarm SHC reader (e.g. LCS-1), with truncation at
   a given degree as the `.gfc` reader.
@@ -167,6 +178,10 @@ First public release.
   one place, and an unknown one is an error;
   `rows()` (the outputs of a point next to each other), the colatitude range
   (`theta_min`, `theta_max`) and model files (`write()`, `potsynth.read()`) for all models.
+  A model read from a file returns what the model that was written returned.
+- The arguments after the coefficients (and `GM`, `a` of a gravity model) are given by
+  name. The public names are those of `potsynth` itself; its modules are private.
+  `FileError` (also an `OSError`) for files that cannot be read or written.
 - `info` of a model has the accuracy of its set-up: `err_radial`, `err_check`,
   `eps_claim` and `tol_status` (bits `potsynth.TOL_RADIAL`, `potsynth.TOL_CHECK`). A
   set-up that does not reach its tolerance gives a `RuntimeWarning`.

@@ -181,7 +181,7 @@ test_tensor_mag(void)
   ps_test(memcmp(BT, B, 3 * n * sizeof(double)) != 0, "tensor: B unchanged with grad B (bitwise)");
   ps_test_int((int) potsynth_mag_nout(POTSYNTH_MAG_B | POTSYNTH_MAG_GRADB), 9, "tensor: mag nout B|GRADB");
   ps_test_int((int) potsynth_mag_nout(POTSYNTH_MAG_GRADB), 6, "tensor: mag nout GRADB");
-  ps_test_int((int) potsynth_mag_nout(0x4), 0, "tensor: mag nout invalid flag");
+  ps_test_int((int) potsynth_mag_nout(POTSYNTH_MAG_GRADB << 1), 0, "tensor: mag nout invalid flag");
 
   /* same potential with the gravity front-end: C = g/sqrt(2l+1), GM = a^2 -> grad B = -T */
   for (l = 1; l <= L; ++l)

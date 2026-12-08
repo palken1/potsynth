@@ -39,7 +39,8 @@ potsynth_mag_nout(const int quantities)
   if (quantities <= 0 || (quantities & ~(POTSYNTH_MAG_B | POTSYNTH_MAG_GRADB)))
     return 0;
 
-  return ((quantities & POTSYNTH_MAG_B) ? 3 : 0) + ((quantities & POTSYNTH_MAG_GRADB) ? 6 : 0);
+  return ((quantities & POTSYNTH_MAG_BR) ? 1 : 0) + ((quantities & POTSYNTH_MAG_BH) ? 2 : 0) +
+         ((quantities & POTSYNTH_MAG_GRADB) ? 6 : 0);
 }
 
 /*
@@ -55,14 +56,15 @@ Inputs: lmin       - minimum SH degree (>= 1)
         a          - reference radius (km)
         rmin       - minimum radius of evaluation points (km), fast method
         rmax       - maximum radius of evaluation points (km), fast method
-        quantities - POTSYNTH_MAG_xxx flags (B, GRADB)
+        quantities - POTSYNTH_MAG_xxx flags (BR, BH, B = BR | BH, GRADB)
         params     - parameters, or NULL for defaults
 
 Return: pointer to workspace, or NULL on error
 
 Notes:
 1) Evaluate with potsynth_eval(); the outputs are, in this order and as
-selected by quantities: B_r, B_theta, B_phi (nT), then the gradient tensor
+selected by quantities: B_r (POTSYNTH_MAG_BR), B_theta, B_phi (POTSYNTH_MAG_BH)
+(nT), then the gradient tensor
 dB_rr, dB_rt, dB_rp, dB_tt, dB_tp, dB_pp (nT/km), out[k*n + i]. All are
 finite and correct at the poles (the theta and phi components there refer to
 the local frame defined by phi)
@@ -77,7 +79,6 @@ potsynth_mag_alloc(const size_t lmin, const size_t lmax, const size_t mmax, cons
 {
   const size_t L1 = lmax + 1;
   const size_t nout = potsynth_mag_nout(quantities);
-  const int wantB = (quantities & POTSYNTH_MAG_B) != 0;
   const int wantT = (quantities & POTSYNTH_MAG_GRADB) != 0;
   potsynth_functional func[8];
   potsynth_workspace * w;
@@ -139,37 +140,44 @@ potsynth_mag_alloc(const size_t lmin, const size_t lmax, const size_t mmax, cons
         }
     }
 
-  if (wantB)
-    {
-      double * rfac_r = rfac + 5 * L1;
-      double * rfac_m = rfac + 6 * L1;
+  /* factors of B_r and of the horizontal components (after those of the tensor) */
+  {
+    double * rfac_r = rfac + 5 * L1;
+    double * rfac_m = rfac + 6 * L1;
 
-      for (l = 0; l <= lmax; ++l)
-        {
-          rfac_r[l] = l + 1.0;
-          rfac_m[l] = -1.0;
-        }
+    for (l = 0; l <= lmax; ++l)
+      {
+        rfac_r[l] = l + 1.0;
+        rfac_m[l] = -1.0;
+      }
 
-      /* B_r */
-      func[0].rpow = 2;
-      func[0].rfac = rfac_r;
-      func[0].theta = POTSYNTH_THETA_P;
-      func[0].dphi = 0;
+    if (quantities & POTSYNTH_MAG_BR)
+      {
+        /* B_r */
+        func[nfunc].rpow = 2;
+        func[nfunc].rfac = rfac_r;
+        func[nfunc].theta = POTSYNTH_THETA_P;
+        func[nfunc].dphi = 0;
+        ++nfunc;
+      }
 
-      /* B_theta */
-      func[1].rpow = 2;
-      func[1].rfac = rfac_m;
-      func[1].theta = POTSYNTH_THETA_DP;
-      func[1].dphi = 0;
+    if (quantities & POTSYNTH_MAG_BH)
+      {
+        /* B_theta */
+        func[nfunc].rpow = 2;
+        func[nfunc].rfac = rfac_m;
+        func[nfunc].theta = POTSYNTH_THETA_DP;
+        func[nfunc].dphi = 0;
+        ++nfunc;
 
-      /* B_phi */
-      func[2].rpow = 2;
-      func[2].rfac = rfac_m;
-      func[2].theta = POTSYNTH_THETA_PSIN;
-      func[2].dphi = 1;
-
-      nfunc = 3;
-    }
+        /* B_phi */
+        func[nfunc].rpow = 2;
+        func[nfunc].rfac = rfac_m;
+        func[nfunc].theta = POTSYNTH_THETA_PSIN;
+        func[nfunc].dphi = 1;
+        ++nfunc;
+      }
+  }
 
   /* grad B = -grad grad V, V = a sum (a/r)^(l+1) ...: scale -a/a^2 */
   if (wantT)
@@ -185,17 +193,15 @@ potsynth_mag_alloc(const size_t lmin, const size_t lmax, const size_t mmax, cons
 
   if (w != NULL && wantT)
     {
+      const size_t c0 = nfunc - 5; /* first tensor functional = number of field outputs */
       double map[9 * 8] = { 0.0 };
+      size_t k;
       int status;
 
-      if (wantB)
-        {
-          map[0 * nfunc + 0] = 1.0;
-          map[1 * nfunc + 1] = 1.0;
-          map[2 * nfunc + 2] = 1.0;
-        }
+      for (k = 0; k < c0; ++k)
+        map[k * nfunc + k] = 1.0;
 
-      potsynth_tensor_map(nfunc, wantB ? 3 : 0, map + (wantB ? 3 : 0) * nfunc);
+      potsynth_tensor_map(nfunc, c0, map + c0 * nfunc);
 
       status = potsynth_set_outputs(w, nout, map);
       if (status)
@@ -206,30 +212,4 @@ potsynth_mag_alloc(const size_t lmin, const size_t lmax, const size_t mmax, cons
     }
 
   return w;
-}
-
-/*
-potsynth_mag_rtp2nec()
-  Convert field components in place from (B_r, B_theta, B_phi) to
-(B_north, B_east, B_center) = (-B_theta, B_phi, -B_r)
-
-Inputs: n - number of points
-        B - field, output-major as output by potsynth_eval(), length 3*n
-*/
-
-void
-potsynth_mag_rtp2nec(const size_t n, double * B)
-{
-  size_t i;
-
-  for (i = 0; i < n; ++i)
-    {
-      const double Br = B[i];
-      const double Bt = B[n + i];
-      const double Bp = B[2 * n + i];
-
-      B[i] = -Bt;
-      B[n + i] = Bp;
-      B[2 * n + i] = -Br;
-    }
 }

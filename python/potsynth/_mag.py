@@ -1,8 +1,7 @@
 """
 Magnetic front-end: B = -grad V and its gradient tensor grad B for Schmidt
-semi-normalised Gauss coefficients.
+semi-normalized Gauss coefficients.
 """
-import collections
 import ctypes
 import os
 from dataclasses import dataclass
@@ -11,12 +10,12 @@ import numpy as np
 
 from . import _lib
 from ._lib import lib
-from .core import OPTIONS_DOC, _coefficients, _Evaluator, _options, _quantity_list, _raise, _range, nlm
+from ._core import (OPTIONS_DOC, _coefficients, _Evaluator, _options, _quantity_list, _raise, _range,
+                    _result_type, nlm)
 
-MAG_B = 0x1
-MAG_GRADB = 0x2
+from ._lib import MAG_B, MAG_BH, MAG_BR, MAG_GRADB
 
-_MAG_QUANTITIES = {"B": MAG_B, "gradB": MAG_GRADB}
+_MAG_QUANTITIES = {"B": MAG_B, "B_r": MAG_BR, "B_h": MAG_BH, "gradB": MAG_GRADB}
 
 
 def _mag_flags(quantities):
@@ -25,11 +24,11 @@ def _mag_flags(quantities):
     flags = 0
     for q in quantities:
         if q not in _MAG_QUANTITIES:
-            raise ValueError(f"unknown quantity {q!r}; use 'B' or 'gradB'")
+            raise ValueError(f"unknown quantity {q!r}; use 'B', 'B_r', 'B_h' or 'gradB'")
         flags |= _MAG_QUANTITIES[q]
     if flags == 0:
         raise ValueError("no quantities requested")
-    names = (["B_r", "B_theta", "B_phi"] if flags & MAG_B else []) + \
+    names = (["B_r"] if flags & MAG_BR else []) + (["B_theta", "B_phi"] if flags & MAG_BH else []) + \
             (["dB_rr", "dB_rt", "dB_rp", "dB_tt", "dB_tp", "dB_pp"] if flags & MAG_GRADB else [])
     return flags, names
 
@@ -74,12 +73,17 @@ class MagModel(_Evaluator):
     ----------
     gh : Gauss coefficients in nT, either a 1-D vector in the layout of idx()
          (g at m >= 0, h at m < 0), or a tuple (g, h) of 2-D arrays g[l, m], h[l, m]
+
+    The other arguments are given by name:
+
     lmax : maximum degree (default: from gh)
     lmin : minimum degree (default 1)
     mmax : maximum order (default lmax)
     a : reference radius in km (default 6371.2)
-    quantities : "B" (field, nT) and/or "gradB" (gradient tensor grad B = -grad grad V,
-                 nT/km), as a list or a comma-separated string (default "B")
+    quantities : any of "B" (field B_r, B_theta, B_phi, nT), "B_r" (radial component alone),
+                 "B_h" (horizontal components B_theta, B_phi alone) and "gradB" (gradient
+                 tensor grad B = -grad grad V, nT/km), as a list or a comma-separated
+                 string (default "B")
     rmin, rmax : radial range in km of the evaluation points (required by the fast
                  method; default: none, i.e. direct method only)
     """ + OPTIONS_DOC + """
@@ -90,7 +94,7 @@ class MagModel(_Evaluator):
     quantities.
     """
 
-    def __init__(self, gh, lmax=None, lmin=1, mmax=None, a=6371.2, rmin=None, rmax=None, quantities="B",
+    def __init__(self, gh, *, lmax=None, lmin=1, mmax=None, a=6371.2, rmin=None, rmax=None, quantities="B",
                  **options):
         flags, names = _mag_flags(quantities)
         gh, lmax, mmax = _coefficients(gh, lmin, lmax, mmax, "gh")
@@ -105,10 +109,10 @@ class MagModel(_Evaluator):
         super().__init__(ptr, len(names), chunk)
         self.outputs = tuple(names)
         self.quantities = _quantity_list(quantities)
-        self._result = collections.namedtuple("MagField", names)
+        self._result = _result_type("MagField", names)
 
     @classmethod
-    def from_shc(cls, filename, lmax=0, a=6371.2, rmin=None, rmax=None, **kwargs):
+    def from_shc(cls, filename, *, lmax=0, a=6371.2, rmin=None, rmax=None, **kwargs):
         """Build a model from a static Swarm SHC file (see read_shc()); lmax truncates
         the model (0 = all degrees). The other arguments are as for MagModel."""
         shc = read_shc(filename, lmax)

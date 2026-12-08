@@ -922,7 +922,7 @@ band-edge mode peaks), at the bottom, middle and top of the shell, plus 256 poin
 uniform in the shell for the sizes of the irreducible components. The largest error found,
 relative to the size of each component, is ``err_check``. The check reports and does not
 change the width: if ``err_check`` exceeds :math:`\varepsilon` the set-up succeeds,
-reports :c:macro:`POTSYNTH_ETOL` once through the error handler, and sets
+reports :c:macro:`POTSYNTH_ETOL` once through the warning handler, and sets
 ``tol_status`` and ``eps_claim`` in :c:struct:`potsynth_info`.
 
 A model with more than 64 irreducible components (many fields on one grid) is checked for the 64

@@ -141,7 +141,7 @@ potsynth_normal_zonals(const potsynth_ellipsoid * ell, const size_t lmax, double
 }
 
 /*
-potsynth_grav_subtract_normal()
+potsynth_subtract_normal_field()
   Subtract the normal gravitational potential of an ellipsoid from a model,
 giving the coefficients of the disturbing potential T = V - U
 
@@ -167,7 +167,7 @@ part of neither V nor U here
 */
 
 int
-potsynth_grav_subtract_normal(const size_t lmin, const size_t lmax, const size_t mmax, double * coef,
+potsynth_subtract_normal_field(const size_t lmin, const size_t lmax, const size_t mmax, double * coef,
                               const double GM, const double a, const potsynth_ellipsoid * ell)
 {
   double C[POTSYNTH_NORMAL_LMAX + 1];

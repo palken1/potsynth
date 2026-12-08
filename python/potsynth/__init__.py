@@ -6,19 +6,19 @@ potsynth -- fast synthesis of internal potential-field models at scattered point
     Br, Btheta, Bphi = model(r, theta, phi)
 
     grav = potsynth.GravModel.from_gfc("EGM2008.gfc", lmax=720, quantities="g_r",
-                                       rmin=6.35e6, rmax=6.9e6)
+                                       rmin=6.55e6, rmax=6.9e6)
     g_r = grav(r, theta, phi).g_r
 
 This module calls the C library through ctypes (no copies of the input or
 output arrays; the GIL is released during evaluation).
 """
-from .core import (Functional, DomainError, LoadedModel, Model, Output, PotsynthError, Radial, SetsModel, Term,
+from ._core import (Functional, DomainError, FileError, LoadedModel, Model, Output, PotsynthError, Radial, SetsModel, Term,
                    coef_vector, idx, nlm, read)
-from .vsh import VshModel
-from .mag import MagModel, ShcModel, read_shc, rtp_to_nec
-from .grav import GfcModel, GravModel, read_gfc
-from .tensor import tensor_matrix, tensor_rtp_to_nec, tensor_rtp_to_xyz
-from .geodesy import (GRS80, WGS84, Ellipsoid, geodetic_to_geocentric, normal_gravity,
+from ._vsh import VshModel
+from ._mag import MagModel, ShcModel, read_shc, rtp_to_nec
+from ._grav import GfcModel, GravModel, read_gfc
+from ._tensor import tensor_matrix, tensor_rtp_to_nec, tensor_rtp_to_xyz
+from ._geodesy import (GRS80, WGS84, Ellipsoid, geodetic_to_geocentric, normal_gravity,
                       normal_zonals, subtract_normal_field)
 
 from ._lib import library_path  # noqa: E402  (path of the loaded C library)
@@ -29,5 +29,5 @@ __all__ = ["MagModel", "GravModel", "Model", "Functional", "ShcModel", "read_shc
            "GfcModel", "read_gfc", "tensor_matrix", "tensor_rtp_to_nec", "tensor_rtp_to_xyz",
            "Ellipsoid", "WGS84", "GRS80", "geodetic_to_geocentric", "normal_zonals",
            "subtract_normal_field", "normal_gravity", "coef_vector",
-           "idx", "nlm", "PotsynthError", "DomainError", "VshModel", "Radial", "read",
+           "idx", "nlm", "PotsynthError", "DomainError", "FileError", "VshModel", "Radial", "read",
            "LoadedModel", "SetsModel", "Output", "Term", "TOL_RADIAL", "TOL_CHECK"]

@@ -69,7 +69,7 @@ potsynth_shc_read(const char * filename, const size_t lmax)
   if (fp == NULL)
     {
       snprintf(msg, sizeof(msg), "unable to open SHC file %s", filename);
-      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EINVAL);
+      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
     }
 
   /* header line */
@@ -78,7 +78,7 @@ potsynth_shc_read(const char * filename, const size_t lmax)
     {
       fclose(fp);
       snprintf(msg, sizeof(msg), "%s: header line not found", filename);
-      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EINVAL);
+      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
     }
 
   nh = sscanf(line, "%ld %ld %ld %ld %ld", &hdr[0], &hdr[1], &hdr[2], &hdr[3], &hdr[4]);
@@ -87,7 +87,7 @@ potsynth_shc_read(const char * filename, const size_t lmax)
       fclose(fp);
       snprintf(msg, sizeof(msg), "%s:%zu: invalid header line (expected lmin lmax ntimes ...)",
                filename, lineno);
-      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EINVAL);
+      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
     }
   else if (lmax > (size_t) hdr[1] || (lmax > 0 && lmax < (size_t) hdr[0]))
     {
@@ -144,7 +144,7 @@ potsynth_shc_read(const char * filename, const size_t lmax)
       free(seen);
       potsynth_shc_free(shc);
       snprintf(msg, sizeof(msg), "%s:%zu: invalid or missing epoch line", filename, lineno);
-      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EINVAL);
+      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
     }
 
   /* coefficient lines */
@@ -190,7 +190,7 @@ potsynth_shc_read(const char * filename, const size_t lmax)
           free(seen);
           potsynth_shc_free(shc);
           snprintf(msg, sizeof(msg), "%s:%zu: %s", filename, lineno, err);
-          POTSYNTH_ERROR_NULL (msg, POTSYNTH_EINVAL);
+          POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
         }
     }
 
@@ -202,19 +202,19 @@ potsynth_shc_read(const char * filename, const size_t lmax)
     {
       potsynth_shc_free(shc);
       snprintf(msg, sizeof(msg), "%s:%zu: line too long", filename, lineno);
-      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EINVAL);
+      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
     }
   else if (rderr)
     {
       potsynth_shc_free(shc);
       snprintf(msg, sizeof(msg), "%s: read error after line %zu", filename, lineno);
-      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EINVAL);
+      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
     }
   else if (nread != nlm)
     {
       potsynth_shc_free(shc);
       snprintf(msg, sizeof(msg), "%s: %zu of %zu coefficients present", filename, nread, nlm);
-      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EINVAL);
+      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
     }
 
   return shc;

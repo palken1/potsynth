@@ -36,11 +36,14 @@
 #else
 #define IO_MAXIDX                    (1L << 29)
 #endif
-#define IO_FLAG_MAP                  0x1 /* flags (last unsigned header value): output map stored */
-#define IO_FLAG_NORADIAL             0x2 /* one radial function and no function of the caller */
-#define NHEAD_U                      17
+#define IO_FLAG_MAP                  (1 << 0) /* flags (unsigned header value 16): output map stored */
+#define IO_FLAG_NORADIAL             (1 << 1) /* one radial function and no function of the caller */
+#define IO_MSG                       1024 /* length of an error message with a file name */
+/* header values; those after the ones in use (17 unsigned, 15 double) are reserved: written
+ * as zero and not read, so that a value can be added without a new file format */
+#define NHEAD_U                      24
 #define NHEAD_I                      4
-#define NHEAD_D                      15
+#define NHEAD_D                      24
 
 /*
 potsynth_write()
@@ -81,11 +84,13 @@ potsynth_write(const char * filename, const potsynth_workspace * w)
                                    w->h1, w->h2, w->inv_h1, w->inv_h2, rad->uc, rad->ud, w->params.eps };
       const size_t ngrid = w->nrows * w->ncols * w->nlayp;
       FILE * fp = fopen(filename, "wb");
+      char msg[IO_MSG];
       size_t ok;
 
       if (fp == NULL)
         {
-          POTSYNTH_ERROR ("unable to open the model file for writing", POTSYNTH_EINVAL);
+          snprintf(msg, sizeof(msg), "unable to open the model file %.900s for writing", filename);
+          POTSYNTH_ERROR (msg, POTSYNTH_EFILE);
         }
 
       ok = (fwrite(IO_MAGIC, 1, 8, fp) == 8);
@@ -103,7 +108,9 @@ potsynth_write(const char * filename, const potsynth_workspace * w)
 
       if (!ok)
         {
-          POTSYNTH_ERROR ("error writing the model file", POTSYNTH_EINVAL);
+          remove(filename); /* not a partial file that looks like a model */
+          snprintf(msg, sizeof(msg), "error writing the model file %.900s", filename);
+          POTSYNTH_ERROR (msg, POTSYNTH_EFILE);
         }
 
       return POTSYNTH_SUCCESS;
@@ -145,7 +152,8 @@ potsynth_read(const char * filename, const potsynth_radial * radial, const int n
   int64_t hi[NHEAD_I];
   double hd[NHEAD_D];
   size_t ngrid = 0, nbasis = 0, nbytes = 0;
-  int ok;
+  char msg[IO_MSG];
+  int ok, nomem = 0;
 
   if (filename == NULL || nthreads < 0)
     {
@@ -155,7 +163,8 @@ potsynth_read(const char * filename, const potsynth_radial * radial, const int n
   fp = fopen(filename, "rb");
   if (fp == NULL)
     {
-      POTSYNTH_ERROR_NULL ("unable to open the model file", POTSYNTH_EINVAL);
+      snprintf(msg, sizeof(msg), "unable to open the model file %.900s", filename);
+      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
     }
 
   ok = (fread(magic, 1, 8, fp) == 8) && (memcmp(magic, IO_MAGIC, 8) == 0);
@@ -167,7 +176,8 @@ potsynth_read(const char * filename, const potsynth_radial * radial, const int n
   if (!ok)
     {
       fclose(fp);
-      POTSYNTH_ERROR_NULL ("not a model file of this version and byte order", POTSYNTH_EINVAL);
+      snprintf(msg, sizeof(msg), "%.900s: not a model file of this version and byte order", filename);
+      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
     }
   else if ((hu[16] & ~(uint64_t) (IO_FLAG_MAP | IO_FLAG_NORADIAL)) != 0 ||
            (hu[5] == 0 && radial != NULL) ||
@@ -273,6 +283,7 @@ potsynth_read(const char * filename, const potsynth_radial * radial, const int n
         w->omap = malloc(w->nout * w->nfunc * sizeof(double));
 
       ok = (rad->basis != NULL && w->grid != NULL && (!(hu[16] & IO_FLAG_MAP) || w->omap != NULL));
+      nomem = !ok;
       ok = ok && (fread(rad->basis, sizeof(double), nbasis, fp) == nbasis);
       if (ok && (hu[16] & IO_FLAG_MAP))
         ok = (fread(w->omap, sizeof(double), w->nout * w->nfunc, fp) == w->nout * w->nfunc);
@@ -281,10 +292,17 @@ potsynth_read(const char * filename, const potsynth_radial * radial, const int n
 
   fclose(fp);
 
-  if (!ok)
+  if (nomem)
     {
       potsynth_free(w);
-      POTSYNTH_ERROR_NULL ("the model file is damaged or too large for the memory", POTSYNTH_EINVAL);
+      POTSYNTH_ERROR_NULL ("unable to allocate the grid of the model file", POTSYNTH_ENOMEM);
+    }
+  else if (!ok)
+    {
+      potsynth_free(w);
+      snprintf(msg, sizeof(msg), "%.900s: the model file is damaged (sizes that do not fit, or cut short)",
+               filename);
+      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
     }
 
   return w;
