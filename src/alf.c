@@ -150,57 +150,6 @@ potsynth_alf_free(potsynth_alf_workspace * w)
   free(w);
 }
 
-/* potsynth_alf_column() without E: the Q (and G) recursion alone, for models whose
- * terms do not use E (a separate function, so that potsynth_alf_column() compiles as
- * before and its values do not change in the last bits) */
-void
-potsynth_alf_column_q(const size_t m, const double * restrict x, double * restrict Q, double * restrict G,
-             const potsynth_alf_workspace * w)
-{
-  const size_t lmax = w->lmax;
-  const size_t nn = lmax - m + 1;
-  const double * ab = w->ab + 2 * potsynth_alf_idx(m, m, lmax);
-  size_t k, j;
-
-  for (j = 0; j < POTSYNTH_NB; ++j)
-    {
-      Q[j] = w->qmm[m];
-      if (G)
-        G[j] = 0.0;
-    }
-
-  if (nn == 1)
-    return;
-
-  for (j = 0; j < POTSYNTH_NB; ++j)
-    {
-      Q[POTSYNTH_NB + j] = w->cl[m] * x[j] * Q[j];
-      if (G)
-        G[POTSYNTH_NB + j] = -w->cl[m] * Q[j];
-    }
-
-  for (k = 2; k < nn; ++k)
-    {
-      const double a = ab[2 * k], b = ab[2 * k + 1];
-      const double * restrict q1 = Q + (k - 1) * POTSYNTH_NB;
-      const double * restrict q2 = Q + (k - 2) * POTSYNTH_NB;
-      double * restrict q0 = Q + k * POTSYNTH_NB;
-
-      for (j = 0; j < POTSYNTH_NB; ++j)
-        q0[j] = a * x[j] * q1[j] + b * q2[j];
-
-      if (G)
-        {
-          const double * restrict g1 = G + (k - 1) * POTSYNTH_NB;
-          const double * restrict g2 = G + (k - 2) * POTSYNTH_NB;
-          double * restrict g0 = G + k * POTSYNTH_NB;
-
-          for (j = 0; j < POTSYNTH_NB; ++j)
-            g0[j] = a * (x[j] * g1[j] - q1[j]) + b * g2[j];
-        }
-    }
-}
-
 /*
 potsynth_alf_column()
   Compute one column (fixed m, l = m..lmax) of the ALF recursion at
@@ -208,16 +157,17 @@ POTSYNTH_NB nodes
 
 Inputs: m - SH order
         x - cos(theta) at the nodes, length POTSYNTH_NB
-        s - sin(theta) at the nodes, length POTSYNTH_NB (may be negative)
+        s - sin(theta) at the nodes, length POTSYNTH_NB (may be negative); not used
+            without E
         Q - (output) Q[(l-m)*POTSYNTH_NB + j] = P(l,0) (m = 0) or scaled Q(l,m) (m > 0)
-        E - (output) E[(l-m)*POTSYNTH_NB + j] = dP(l,0)/dtheta (m = 0) or scaled E(l,m) (m > 0)
-            (potsynth_alf_column_q() computes Q and G alone)
+        E - (output) E[(l-m)*POTSYNTH_NB + j] = dP(l,0)/dtheta (m = 0) or scaled E(l,m) (m > 0),
+            or NULL if not needed
         G - (output) G[(l-m)*POTSYNTH_NB + j] = -dQ(l,m)/dx (scaled as Q), or NULL if
             not needed
         w - workspace
 
 Notes:
-1) Recurrences (m >= 1, s2 = s^2):
+1) Recurrences (m >= 1, s2 = s^2), with the steps POTSYNTH_ALF_Q and POTSYNTH_ALF_E:
 
 Q(m,m)   = qmm[m],               E(m,m)   = m x qmm[m]
 Q(m+1,m) = c_m x Q(m,m),         E(m+1,m) = c_m (x E(m,m) - s2 Q(m,m))
@@ -244,9 +194,12 @@ potsynth_alf_column(const size_t m, const double * restrict x, const double * re
 
   for (j = 0; j < POTSYNTH_NB; ++j)
     {
-      t[j] = (m == 0) ? s[j] : s[j] * s[j];
       Q[j] = w->qmm[m];
-      E[j] = (double) m * x[j] * w->qmm[m];
+      if (E)
+        {
+          t[j] = (m == 0) ? s[j] : s[j] * s[j];
+          E[j] = (double) m * x[j] * w->qmm[m];
+        }
       if (G)
         G[j] = 0.0;
     }
@@ -258,7 +211,8 @@ potsynth_alf_column(const size_t m, const double * restrict x, const double * re
   for (j = 0; j < POTSYNTH_NB; ++j)
     {
       Q[POTSYNTH_NB + j] = w->cl[m] * x[j] * Q[j];
-      E[POTSYNTH_NB + j] = w->cl[m] * (x[j] * E[j] - t[j] * Q[j]);
+      if (E)
+        E[POTSYNTH_NB + j] = w->cl[m] * (x[j] * E[j] - t[j] * Q[j]);
       if (G)
         G[POTSYNTH_NB + j] = -w->cl[m] * Q[j];
     }
@@ -269,15 +223,19 @@ potsynth_alf_column(const size_t m, const double * restrict x, const double * re
       const double a = ab[2 * k], b = ab[2 * k + 1];
       const double * restrict q1 = Q + (k - 1) * POTSYNTH_NB;
       const double * restrict q2 = Q + (k - 2) * POTSYNTH_NB;
-      const double * restrict e1 = E + (k - 1) * POTSYNTH_NB;
-      const double * restrict e2 = E + (k - 2) * POTSYNTH_NB;
       double * restrict q0 = Q + k * POTSYNTH_NB;
-      double * restrict e0 = E + k * POTSYNTH_NB;
 
       for (j = 0; j < POTSYNTH_NB; ++j)
+        q0[j] = POTSYNTH_ALF_Q(a, b, x[j], q1[j], q2[j]);
+
+      if (E)
         {
-          q0[j] = a * x[j] * q1[j] + b * q2[j];
-          e0[j] = a * (x[j] * e1[j] - t[j] * q1[j]) + b * e2[j];
+          const double * restrict e1 = E + (k - 1) * POTSYNTH_NB;
+          const double * restrict e2 = E + (k - 2) * POTSYNTH_NB;
+          double * restrict e0 = E + k * POTSYNTH_NB;
+
+          for (j = 0; j < POTSYNTH_NB; ++j)
+            e0[j] = POTSYNTH_ALF_E(a, b, x[j], t[j], e1[j], q1[j], e2[j]);
         }
 
       if (G)
@@ -287,7 +245,7 @@ potsynth_alf_column(const size_t m, const double * restrict x, const double * re
           double * restrict g0 = G + k * POTSYNTH_NB;
 
           for (j = 0; j < POTSYNTH_NB; ++j)
-            g0[j] = a * (x[j] * g1[j] - q1[j]) + b * g2[j];
+            g0[j] = POTSYNTH_ALF_G(a, b, x[j], g1[j], q1[j], g2[j]);
         }
     }
 }

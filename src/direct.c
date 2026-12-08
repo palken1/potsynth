@@ -198,11 +198,11 @@ NAME(const double * Wm, const size_t nn, const double * ab, const double cl,    
           const double a = (k == 1) ? cl : ab[2 * k];                                \
           const double b = (k == 1) ? 0.0 : ab[2 * k + 1];                           \
                                                                                      \
-          qv = a * x * q1 + b * q2;                                                  \
-          ev = a * (x * e1 - t * q1) + b * e2;                                       \
+          qv = POTSYNTH_ALF_Q(a, b, x, q1, q2);                                      \
+          ev = POTSYNTH_ALF_E(a, b, x, t, e1, q1, e2);                               \
           if (WITHG)                                                                 \
             {                                                                        \
-              gv = a * (x * g1 - q1) + b * g2;                                       \
+              gv = POTSYNTH_ALF_G(a, b, x, g1, q1, g2);                              \
               g2 = g1;                                                               \
               g1 = gv;                                                               \
             }                                                                        \
@@ -602,9 +602,9 @@ direct_order_generic(const size_t nterm, const double * Wm, const size_t nn,
 
           for (j = 0; j < POTSYNTH_NB; ++j)
             {
-              qv[j] = a * x[j] * q1[j] + b * q2[j];
-              ev[j] = a * (x[j] * e1[j] - t[j] * q1[j]) + b * e2[j];
-              gv[j] = a * (x[j] * g1[j] - q1[j]) + b * g2[j];
+              qv[j] = POTSYNTH_ALF_Q(a, b, x[j], q1[j], q2[j]);
+              ev[j] = POTSYNTH_ALF_E(a, b, x[j], t[j], e1[j], q1[j], e2[j]);
+              gv[j] = POTSYNTH_ALF_G(a, b, x[j], g1[j], q1[j], g2[j]);
               q2[j] = q1[j];
               e2[j] = e1[j];
               g2[j] = g1[j];

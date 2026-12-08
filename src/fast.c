@@ -551,13 +551,9 @@ fast_order(const size_t m, const fast_state_t * state, fast_thread * thread, pot
         {
           const size_t bh = b + h * POTSYNTH_NB;
 
-          if (state->needE)
-            potsynth_alf_column(m, state->xq + bh, state->sq + bh, thread->Q + h * bs,
-                                thread->E + h * bs, thread->G ? thread->G + h * bs : NULL,
-                                w->alf_workspace_p);
-          else
-            potsynth_alf_column_q(m, state->xq + bh, thread->Q + h * bs,
-                                  thread->G ? thread->G + h * bs : NULL, w->alf_workspace_p);
+          potsynth_alf_column(m, state->xq + bh, state->sq + bh, thread->Q + h * bs,
+                              thread->E ? thread->E + h * bs : NULL,
+                              thread->G ? thread->G + h * bs : NULL, w->alf_workspace_p);
         }
 
       potsynth_alf_accum(nblk, nn, state->nterm, thread->W, L1, thread->src, thread->n0, thread->Q,

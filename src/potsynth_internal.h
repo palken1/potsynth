@@ -287,8 +287,20 @@ potsynth_part_set(const potsynth_workspace * w, const size_t p, const size_t i)
 /* alf.c */
 potsynth_alf_workspace * potsynth_alf_alloc(const size_t lmax);
 void potsynth_alf_free(potsynth_alf_workspace * w);
-void potsynth_alf_column_q(const size_t m, const double * x, double * Q, double * G,
-                           const potsynth_alf_workspace * w);
+/*
+ * One step in degree of the column recursions (alf.c, direct.c), from the values of the
+ * two degrees before. a and b are the factors of the degree, x = cos(theta), and t =
+ * sin(theta) for m = 0, sin^2(theta) for m > 0. The arguments are doubles or vectors of
+ * doubles:
+ *
+ * Q(l,m) = a x Q(l-1,m) + b Q(l-2,m)
+ * E(l,m) = a (x E(l-1,m) - t Q(l-1,m)) + b E(l-2,m)
+ * G(l,m) = a (x G(l-1,m) - Q(l-1,m)) + b G(l-2,m),  G = -dQ/dx
+ */
+#define POTSYNTH_ALF_Q(a, b, x, q1, q2)          ((a) * (x) * (q1) + (b) * (q2))
+#define POTSYNTH_ALF_E(a, b, x, t, e1, q1, e2)   ((a) * ((x) * (e1) - (t) * (q1)) + (b) * (e2))
+#define POTSYNTH_ALF_G(a, b, x, g1, q1, g2)      ((a) * ((x) * (g1) - (q1)) + (b) * (g2))
+
 void potsynth_alf_column(const size_t m, const double * x, const double * s,
                          double * Q, double * E, double * G, const potsynth_alf_workspace * w);
 void potsynth_alf_accum(const size_t nblk, const size_t nn, const size_t npair, const double * W,
