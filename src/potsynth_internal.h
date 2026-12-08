@@ -44,6 +44,13 @@
 #define POTSYNTH_HAVE_VECEXT         1
 #endif
 
+/* request the memory at p for reading (rw = 0) or writing (rw = 1), ahead of its use */
+#if defined(__GNUC__) || defined(__clang__)
+#define POTSYNTH_PREFETCH(p, rw)     __builtin_prefetch((p), (rw))
+#else
+#define POTSYNTH_PREFETCH(p, rw)     ((void) 0)
+#endif
+
 #define POTSYNTH_NB                  8      /* nodes/points per vectorized block (one cache line of doubles) */
 #define POTSYNTH_LAYER_ALIGN          4      /* grid functional dimension padded to a multiple of this */
 #define POTSYNTH_ALIGN               64     /* memory alignment in bytes */
@@ -217,11 +224,12 @@ struct potsynth_eval_workspace
   size_t chunk;         /* points per chunk */
   int nthreads;         /* number of threads */
 
-  /* fast method */
-  uint32_t * key;       /* sort key of each point, length chunk */
-  uint32_t * order;     /* sorted point order, length chunk */
-  size_t * count;       /* counting sort bins, length nbins+1 */
-  size_t nbins;         /* number of sort bins */
+  /* fast method: sort arrays, allocated when a call needs them */
+  uint32_t * key;       /* sort key of each point of a chunk, length ncap */
+  uint32_t * order;     /* sorted point order, length ncap */
+  uint32_t * hist;      /* counters of the sort bins, one row per thread, length hcap */
+  size_t ncap;          /* points the sort arrays hold */
+  size_t hcap;          /* counters allocated */
 
   int nalloc;           /* threads the scratch space is allocated for (>= nthreads) */
   double * tscratch;    /* per-thread scratch space, nalloc * tstride */

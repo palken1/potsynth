@@ -602,7 +602,11 @@ The outputs are written output by output (:c:func:`potsynth_eval`) or point by p
 
 Points are processed in chunks. Within a chunk they are counting-sorted by grid block,
 so consecutive points read neighbouring memory, and blocks of points are distributed
-over threads. All inputs are validated before any output is written. Points with a
+over threads. The blocks are as small as the number of points allows, down to one grid
+cell, and a chunk is large enough (by default one point per 256 bytes of grid) that the
+whole grid passes through the cache once for many points. Where a chunk has few points
+for the size of the grid, the window of the next point is requested from memory while the
+current one is summed. All inputs are validated before any output is written. Points with a
 non-finite coordinate give NaN outputs.
 
 The whole fast method is one linear map,

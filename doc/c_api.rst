@@ -1081,9 +1081,15 @@ Evaluation
 
    Allocates scratch space for evaluating ``w``.
 
-   Points are processed in chunks of at most ``chunk`` points; 0 selects the default,
-   262144. :c:func:`potsynth_eval` accepts any number of points regardless. The result
-   does not depend on the chunk size.
+   Points are processed in chunks of at most ``chunk`` points, which the fast method
+   sorts so that consecutive points read neighbouring parts of the grid. 0 selects the
+   default: one point per 256 bytes of grid, and at least 262144, so that the whole grid
+   passes through the cache once for many points. :c:func:`potsynth_eval` accepts any
+   number of points regardless. The result does not depend on the chunk size.
+
+   The sort arrays of the fast method take about 10 bytes per point of a chunk. They are
+   allocated when a call first has that many points, so a workspace used for few points
+   at a time stays small.
 
 .. c:function:: void potsynth_eval_free(potsynth_eval_workspace * ew)
 
@@ -1132,6 +1138,9 @@ Evaluation
      that fails after validation gives NaN for its points and :c:macro:`POTSYNTH_EDOM`.
    - **Non-finite inputs.** A NaN or infinite coordinate is not an error; that
      point's outputs are set to NaN.
+   - **Memory.** :c:macro:`POTSYNTH_ENOMEM` is returned, and the output left untouched,
+     if the sort arrays of the fast method cannot be allocated (see
+     :c:func:`potsynth_eval_alloc`).
 
    The results are bitwise identical for any number of threads and any chunk size.
 

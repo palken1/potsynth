@@ -16,12 +16,15 @@
  *
  * Points are processed in chunks, counting-sorted by grid block so that
  * consecutive points read neighboring memory, and distributed over threads.
+ * A chunk is large enough that the grid passes through the cache once for many
+ * points, and its blocks are as small as the number of points allows.
  *
  * All inputs are validated before anything is written to the output;
  * non-finite inputs (NaN/Inf) give NaN outputs; grid indices are clamped, so no
  * input can read out of bounds. The poles need no special treatment: the grid
  * is a smooth periodic function on the doubled sphere, and windows straddling a
- * pole read the stored margin rows. Evaluation performs no memory allocation.
+ * pole read the stored margin rows. Evaluation allocates only the sort arrays
+ * of the fast method, when a call has more points than the calls before it.
  *
  * Copyright (C) 2026 Patrick Alken and Johnathan Burchill, BSD 3-Clause License
  */
@@ -32,9 +35,11 @@
 
 #include "potsynth_internal.h"
 
-#define POTSYNTH_SORT_BLOCK          16          /* grid cells per sort bin, each direction */
 #define POTSYNTH_PAR_BLOCK           256         /* points per parallel work unit */
-#define POTSYNTH_CHUNK_DEFAULT       (1u << 18)  /* default points per chunk */
+#define POTSYNTH_CHUNK_MIN           (1u << 18)  /* smallest default number of points per chunk */
+#define POTSYNTH_CHUNK_GRID          256         /* default chunk: one point per this many bytes of grid */
+#define POTSYNTH_SPARSE              8           /* points per window area below which the next window is requested */
+#define POTSYNTH_AHEAD               4           /* points ahead whose memory is requested */
 
 static size_t round8(const size_t n);
 static size_t fast_scratch_size(const potsynth_workspace * w);
@@ -45,10 +50,13 @@ static void window_origin(const double theta, const double phi, long * l1, long 
 static int validate(const size_t n, const double * r, const double * theta, const double * phi,
                     potsynth_eval_workspace * ew);
 static void window_sum(const double * g0, const size_t rstride, const size_t nlayp, const size_t nq,
-                       const size_t ww,
-                       const double * k1, const double * k2, double * acc);
+                       const size_t ww, const double * wab, double * acc);
 static int fast_point(const double r, const double theta, const double phi, const size_t ldo,
                       double * out, double * scratch, const potsynth_workspace * w);
+static size_t sort_bins(const potsynth_workspace * w, const size_t nc, const int nts, int * shift);
+static int sort_reserve(const size_t n, potsynth_eval_workspace * ew);
+static void sort_chunk(const size_t nc, const double * rc, const double * tc, const double * pc,
+                       potsynth_eval_workspace * ew);
 static int eval_fast(const size_t n, const double * r, const double * theta, const double * phi,
                      const int rows, double * out, potsynth_eval_workspace * ew);
 static void eval_outputs(const size_t n, const int rows, double * out, potsynth_eval_workspace * ew);
@@ -123,6 +131,10 @@ Return: pointer to workspace
 Notes:
 1) Each thread calling potsynth_eval() concurrently needs its own evaluation
 workspace; the model workspace w may be shared
+
+2) The default chunk of the fast method is one point per POTSYNTH_CHUNK_GRID
+bytes of grid, and at least POTSYNTH_CHUNK_MIN. The sort arrays (about 10 bytes
+per point of a chunk) are allocated by the first call with that many points
 */
 
 potsynth_eval_workspace *
@@ -139,24 +151,21 @@ potsynth_eval_alloc(const size_t chunk, const potsynth_workspace * w)
 
   ew->w = w;
   ew->nthreads = w->nthreads;
-  ew->chunk = (chunk > 0) ? chunk : POTSYNTH_CHUNK_DEFAULT;
-  if (ew->chunk > UINT32_MAX)
-    ew->chunk = UINT32_MAX;
+  ew->chunk = chunk;
 
   if (w->method == POTSYNTH_METHOD_FAST)
     {
-      const size_t nbr = w->nrows / POTSYNTH_SORT_BLOCK + 1;
-      const size_t nbc = w->ncols / POTSYNTH_SORT_BLOCK + 1;
-
       tsize = fast_scratch_size(w);
-      ew->nbins = nbr * nbc + 1; /* last bin: non-finite points */
-      ew->key = malloc(ew->chunk * sizeof(uint32_t));
-      ew->order = malloc(ew->chunk * sizeof(uint32_t));
-      ew->count = malloc((ew->nbins + 1) * sizeof(size_t));
-      if (!ew->key || !ew->order || !ew->count)
+
+      /* default chunk: the sorted points of a chunk pass over the whole grid, which
+       * for a large grid is read from memory each time; with one point per
+       * POTSYNTH_CHUNK_GRID bytes of grid that costs little per point. The sort arrays
+       * are allocated when a call has that many points */
+      if (chunk == 0)
         {
-          potsynth_eval_free(ew);
-          POTSYNTH_ERROR_NULL ("unable to allocate sort arrays", POTSYNTH_ENOMEM);
+          const size_t g = w->nrows * w->ncols * w->nlayp * sizeof(double) / POTSYNTH_CHUNK_GRID;
+
+          ew->chunk = (g > POTSYNTH_CHUNK_MIN) ? g : POTSYNTH_CHUNK_MIN;
         }
     }
   else
@@ -164,6 +173,11 @@ potsynth_eval_alloc(const size_t chunk, const potsynth_workspace * w)
       /* and the values of a block for the point-major layout */
       tsize = potsynth_direct_scratch_size(w) + w->nfunc * POTSYNTH_NB;
     }
+
+  if (ew->chunk == 0)
+    ew->chunk = POTSYNTH_CHUNK_MIN; /* direct method: not used */
+  if (ew->chunk > UINT32_MAX)
+    ew->chunk = UINT32_MAX;
 
   ew->tstride = round8(tsize);
   ew->nalloc = ew->nthreads;
@@ -197,8 +211,8 @@ potsynth_eval_free(potsynth_eval_workspace * ew)
   if (ew->order)
     free(ew->order);
 
-  if (ew->count)
-    free(ew->count);
+  if (ew->hist)
+    free(ew->hist);
 
   if (ew->tscratch)
     potsynth_aligned_free(ew->tscratch);
@@ -238,6 +252,9 @@ functions of the caller) r outside the range of the functions
 are set to NaN
 
 4) The results are bitwise identical for any number of threads and chunk size
+
+5) POTSYNTH_ENOMEM is returned, before anything is written, if the sort arrays
+of the fast method cannot be allocated (sort_reserve())
 */
 
 int
@@ -300,6 +317,11 @@ eval_points(const size_t n, const double * r, const double * theta, const double
           POTSYNTH_ERROR ("theta outside [0,pi] or of the colatitude range, r <= 0, r outside [rmin,rmax] "
                           "or of the range of the radial functions, or (direct method) r so far inside a "
                           "that (a/r)^lmax overflows", status);
+        }
+
+      if (w->method == POTSYNTH_METHOD_FAST && sort_reserve(n, ew) != POTSYNTH_SUCCESS)
+        {
+          POTSYNTH_ERROR ("unable to allocate the sort arrays", POTSYNTH_ENOMEM);
         }
 
       if (w->method == POTSYNTH_METHOD_FAST)
@@ -384,12 +406,14 @@ round8(const size_t n)
   return (n + 7) / 8 * 8;
 }
 
-/* fast method per-thread scratch: k1[w], k2[w], acc[nlayp], (spare)[nlayp], T[ncheb], b[rho] */
+/* fast method per-thread scratch: k1[w], k2[w], acc[nlayp], (spare)[nlayp], T[ncheb], b[rho],
+ * wab[w*w] */
 static size_t
 fast_scratch_size(const potsynth_workspace * w)
 {
   return 2 * round8((size_t) w->w) + 2 * round8(w->nlayp) +
-         round8(w->radial_workspace_p->ncheb) + round8(w->radial_workspace_p->rho);
+         round8(w->radial_workspace_p->ncheb) + round8(w->radial_workspace_p->rho) +
+         round8((size_t) w->w * (size_t) w->w);
 }
 
 static int
@@ -402,7 +426,12 @@ point_finite(const double r, const double theta, const double phi)
 static double
 reduce_phi(const double phi)
 {
-  double p = fmod(phi, 2.0 * M_PI);
+  double p;
+
+  if (phi >= 0.0 && phi < 2.0 * M_PI)
+    return phi; /* the usual case, without the division of fmod() */
+
+  p = fmod(phi, 2.0 * M_PI);
 
   if (p < 0.0)
     p += 2.0 * M_PI;
@@ -564,40 +593,123 @@ validate(const size_t n, const double * r, const double * theta, const double * 
 /* 4 doubles; aligned(8) permits unaligned access */
 typedef double potsynth_v4 __attribute__((vector_size(32), aligned(8)));
 
-/* number of functionals from which window_sum() adds node after node */
+/* number of functionals from which window_sum() adds to sums in memory */
 #define WINDOW_NODE_MAJOR            1024
+
+/* largest number of vectors (of 4 functionals) of a block of window_block() */
+#define WINDOW_VMAX                  12
+
+/*
+window_block()
+  Window sum of a block of 4 V functionals, node after node: each node is read
+once from start to end, and the V vectors of sums stay in registers
+
+Inputs: g0      - first grid value of the window (of the first functional of the block)
+        rstride - grid row stride
+        nlayp   - padded number of functionals of a grid node
+        ww      - window width
+        wab     - window weights of the nodes
+        acc     - (output) sums, length 4 V
+        V       - number of vectors of 4 functionals, 1 to WINDOW_VMAX (constant)
+        P       - number of partial sums, over the node index mod P (constant)
+
+Notes:
+1) A sum is a chain of multiply-adds, each waiting for the one before (4 cycles
+on current processors, which start 2 per cycle): V P of 8 or more chains keep
+the multiply-add units busy. Few functionals are therefore summed in several
+partial sums
+
+2) V and P are constants at each call and the function is inlined, so that the
+loops over v and p are unrolled and s[][] is held in registers
+*/
+
+static inline __attribute__((always_inline)) void
+window_block(const double * restrict g0, const size_t rstride, const size_t nlayp, const size_t ww,
+             const double * restrict wab, double * restrict acc, const int V, const int P)
+{
+  const potsynth_v4 zero = { 0.0, 0.0, 0.0, 0.0 };
+  potsynth_v4 s[8][WINDOW_VMAX];
+  size_t a, b;
+  int v, p;
+
+  for (p = 0; p < P; ++p)
+    for (v = 0; v < V; ++v)
+      s[p][v] = zero;
+
+  for (a = 0; a < ww; ++a)
+    {
+      const double * wr = wab + a * ww;
+      const double * g = g0 + a * rstride;
+
+      for (b = 0; b + (size_t) P <= ww; b += (size_t) P)
+        {
+          for (p = 0; p < P; ++p)
+            {
+              const potsynth_v4 * gp = (const potsynth_v4 *) (g + (b + (size_t) p) * nlayp);
+              const double wn = wr[b + (size_t) p];
+
+              for (v = 0; v < V; ++v)
+                s[p][v] += wn * gp[v];
+            }
+        }
+
+      /* the last nodes of the row (fewer than P) */
+      for (p = 0; p < P - 1; ++p)
+        {
+          if (b + (size_t) p < ww)
+            {
+              const potsynth_v4 * gp = (const potsynth_v4 *) (g + (b + (size_t) p) * nlayp);
+              const double wn = wr[b + (size_t) p];
+
+              for (v = 0; v < V; ++v)
+                s[p][v] += wn * gp[v];
+            }
+        }
+    }
+
+  for (p = 1; p < P; ++p)
+    for (v = 0; v < V; ++v)
+      s[0][v] += s[p][v];
+
+  for (v = 0; v < V; ++v)
+    *(potsynth_v4 *) (acc + 4 * v) = s[0][v];
+}
 
 /*
 window_sum()
-  acc[q] = sum_{a,b < w} k1[a] k2[b] g[a*rstride + b*nlayp + q], q < nq
+  acc[q] = sum_{a,b < w} wab[a*w + b] g[a*rstride + b*nlayp + q], q < nq
 
 Inputs: g0      - first grid value of the window (of the first functional summed)
         rstride - grid row stride
-        nlayp    - padded number of functionals of a grid node (multiple of 4)
+        nlayp   - padded number of functionals of a grid node (multiple of 4)
         nq      - number of functionals summed (multiple of 4)
         ww      - window width
-        k1      - window weights in theta, length ww
-        k2      - window weights in phi, length ww
+        wab     - window weights of the nodes, wab[a*ww + b] = k1[a] k2[b] (theta, phi)
         acc     - (output) sums, length nq
 
 Notes:
-1) Functionals are processed in blocks of 8 with 4 independent partial sums each
-(over b mod 4), so that 8 multiply-add chains hide the FMA latency; all
-accumulators are in vector registers
+1) Up to 4 WINDOW_VMAX functionals are summed in one pass over the window, in
+which the grid is read in the order it is stored (see window_block()); more
+functionals take several passes of 32
+
+2) The weights of the nodes are formed once per point by the caller and not in
+each block of functionals: the products would compete with the multiply-adds
+for the same execution ports
 */
 
 static void
 window_sum(const double * restrict g0, const size_t rstride, const size_t nlayp, const size_t nq,
-           const size_t ww, const double * restrict k1, const double * restrict k2, double * restrict acc)
+           const size_t ww, const double * restrict wab, double * restrict acc)
 {
-  const potsynth_v4 zero = { 0.0, 0.0, 0.0, 0.0 };
+  size_t nv = nq / 4; /* vectors still to sum */
   size_t q = 0, a, b;
 
-  /* many functionals (many fields on one grid): the functionals of a node are too long to
-     be read in blocks of 8 from all nodes at once, so node after node is added to
-     the sums, each read from start to end */
+  /* many functionals (many fields on one grid): node after node is added to sums in
+     memory, each node read from start to end */
   if (nq >= WINDOW_NODE_MAJOR)
     {
+      const potsynth_v4 zero = { 0.0, 0.0, 0.0, 0.0 };
+
       for (q = 0; q < nq; q += 4)
         *(potsynth_v4 *) (acc + q) = zero;
 
@@ -605,85 +717,45 @@ window_sum(const double * restrict g0, const size_t rstride, const size_t nlayp,
         {
           for (b = 0; b < ww; ++b)
             {
-              const double wab = k1[a] * k2[b];
+              const double wn = wab[a * ww + b];
               const double * g = g0 + a * rstride + b * nlayp;
 
               for (q = 0; q < nq; q += 4)
-                *(potsynth_v4 *) (acc + q) += wab * *(const potsynth_v4 *) (g + q);
+                *(potsynth_v4 *) (acc + q) += wn * *(const potsynth_v4 *) (g + q);
             }
         }
 
       return;
     }
 
-  /* blocks of 8 functionals */
-  for (; q + 8 <= nq; q += 8)
+  /* passes of 8 vectors while more than one block is left */
+  for (; nv > WINDOW_VMAX; nv -= 8, q += 32)
+    window_block(g0 + q, rstride, nlayp, ww, wab, acc + q, 8, 1);
+
+#define WINDOW_CASE(V, P)                                                              \
+  case V:                                                                              \
+    window_block(g0 + q, rstride, nlayp, ww, wab, acc + q, V, P);                      \
+    break
+
+  switch (nv)
     {
-      potsynth_v4 s0a = zero, s0b = zero, s1a = zero, s1b = zero;
-      potsynth_v4 s2a = zero, s2b = zero, s3a = zero, s3b = zero;
-
-      for (a = 0; a < ww; ++a)
-        {
-          const double wa = k1[a];
-          const double * g = g0 + a * rstride + q;
-
-          for (b = 0; b + 4 <= ww; b += 4)
-            {
-              const potsynth_v4 * p0 = (const potsynth_v4 *) (g + b * nlayp);
-              const potsynth_v4 * p1 = (const potsynth_v4 *) (g + (b + 1) * nlayp);
-              const potsynth_v4 * p2 = (const potsynth_v4 *) (g + (b + 2) * nlayp);
-              const potsynth_v4 * p3 = (const potsynth_v4 *) (g + (b + 3) * nlayp);
-              const double w0 = wa * k2[b], w1 = wa * k2[b + 1];
-              const double w2 = wa * k2[b + 2], w3 = wa * k2[b + 3];
-
-              s0a += w0 * p0[0];
-              s0b += w0 * p0[1];
-              s1a += w1 * p1[0];
-              s1b += w1 * p1[1];
-              s2a += w2 * p2[0];
-              s2b += w2 * p2[1];
-              s3a += w3 * p3[0];
-              s3b += w3 * p3[1];
-            }
-
-          for (; b < ww; ++b)
-            {
-              const potsynth_v4 * p0 = (const potsynth_v4 *) (g + b * nlayp);
-              const double w0 = wa * k2[b];
-
-              s0a += w0 * p0[0];
-              s0b += w0 * p0[1];
-            }
-        }
-
-      *(potsynth_v4 *) (acc + q) = (s0a + s1a) + (s2a + s3a);
-      *(potsynth_v4 *) (acc + q + 4) = (s0b + s1b) + (s2b + s3b);
+      WINDOW_CASE (1, 8);
+      WINDOW_CASE (2, 4);
+      WINDOW_CASE (3, 3);
+      WINDOW_CASE (4, 2);
+      WINDOW_CASE (5, 2);
+      WINDOW_CASE (6, 2);
+      WINDOW_CASE (7, 1);
+      WINDOW_CASE (8, 1);
+      WINDOW_CASE (9, 1);
+      WINDOW_CASE (10, 1);
+      WINDOW_CASE (11, 1);
+      WINDOW_CASE (12, 1);
+      default:
+        break; /* nq = 0 */
     }
 
-  /* remaining block of 4 functionals */
-  for (; q + 4 <= nq; q += 4)
-    {
-      potsynth_v4 s0 = zero, s1 = zero, s2 = zero, s3 = zero;
-
-      for (a = 0; a < ww; ++a)
-        {
-          const double wa = k1[a];
-          const double * g = g0 + a * rstride + q;
-
-          for (b = 0; b + 4 <= ww; b += 4)
-            {
-              s0 += (wa * k2[b]) * *(const potsynth_v4 *) (g + b * nlayp);
-              s1 += (wa * k2[b + 1]) * *(const potsynth_v4 *) (g + (b + 1) * nlayp);
-              s2 += (wa * k2[b + 2]) * *(const potsynth_v4 *) (g + (b + 2) * nlayp);
-              s3 += (wa * k2[b + 3]) * *(const potsynth_v4 *) (g + (b + 3) * nlayp);
-            }
-
-          for (; b < ww; ++b)
-            s0 += (wa * k2[b]) * *(const potsynth_v4 *) (g + b * nlayp);
-        }
-
-      *(potsynth_v4 *) (acc + q) = (s0 + s1) + (s2 + s3);
-    }
+#undef WINDOW_CASE
 }
 
 #else
@@ -691,7 +763,7 @@ window_sum(const double * restrict g0, const size_t rstride, const size_t nlayp,
 /* portable version of window_sum() */
 static void
 window_sum(const double * restrict g0, const size_t rstride, const size_t nlayp, const size_t nq,
-           const size_t ww, const double * restrict k1, const double * restrict k2, double * restrict acc)
+           const size_t ww, const double * restrict wab, double * restrict acc)
 {
   size_t q, a, b;
 
@@ -702,13 +774,195 @@ window_sum(const double * restrict g0, const size_t rstride, const size_t nlayp,
     {
       for (b = 0; b < ww; ++b)
         {
-          const double wab = k1[a] * k2[b];
+          const double wn = wab[a * ww + b];
           const double * g = g0 + a * rstride + b * nlayp;
 
           for (q = 0; q < nq; ++q)
-            acc[q] += wab * g[q];
+            acc[q] += wn * g[q];
         }
     }
+}
+
+#endif /* POTSYNTH_HAVE_VECEXT */
+
+#ifdef POTSYNTH_HAVE_VECEXT
+
+/* the bits of 4 doubles */
+typedef unsigned long long potsynth_u4 __attribute__((vector_size(32), aligned(8)));
+
+/*
+exp_v4()
+  exp(x) of 4 values, -700 <= x <= 0, to about one unit in the last place
+
+Notes:
+1) x = k log(2) + r with |r| <= log(2)/2: exp(r) is its Taylor series of degree
+13 (the next term is below 5e-18) and 2^k is written into the exponent bits
+
+2) k is rounded by adding 1.5 2^52, after which the low bits of the sum hold k.
+log(2) is the sum of two doubles, the first with enough zero bits at its end
+that its product with k is exact (as in fdlibm)
+*/
+
+static inline potsynth_v4
+exp_v4(const potsynth_v4 x)
+{
+  static const double log2_hi = 0x1.62e42feep-1, log2_lo = 0x1.a39ef35793c76p-33;
+  static const double ilog2 = 0x1.71547652b82fep+0, shift = 0x1.8p+52;
+  static const double c[14] = { 1.0, 1.0, 1.0 / 2.0, 1.0 / 6.0, 1.0 / 24.0, 1.0 / 120.0, 1.0 / 720.0,
+                                1.0 / 5040.0, 1.0 / 40320.0, 1.0 / 362880.0, 1.0 / 3628800.0,
+                                1.0 / 39916800.0, 1.0 / 479001600.0, 1.0 / 6227020800.0 };
+  const potsynth_v4 ks = x * ilog2 + shift;
+  const potsynth_v4 k = ks - shift;
+  const potsynth_v4 r = (x - k * log2_hi) - k * log2_lo;
+  const potsynth_v4 r2 = r * r, r4 = r2 * r2, r8 = r4 * r4;
+  /* the series in pairs, fours and eights of terms, which do not wait for each other */
+  const potsynth_v4 p0 = (c[0] + c[1] * r) + (c[2] + c[3] * r) * r2;
+  const potsynth_v4 p1 = (c[4] + c[5] * r) + (c[6] + c[7] * r) * r2;
+  const potsynth_v4 p2 = (c[8] + c[9] * r) + (c[10] + c[11] * r) * r2;
+  const potsynth_v4 p3 = c[12] + c[13] * r;
+  const potsynth_v4 p = (p0 + p1 * r4) + (p2 + p3 * r4) * r8;
+
+  return p * (potsynth_v4) (((potsynth_u4) ks + 1023) << 52);
+}
+
+/*
+window_weights()
+  Window weights of a point in one direction, k[a] = phi((d - a) / (w/2)), with
+phi of potsynth_window()
+
+Inputs: d     - position of the point from the first node of its window (grid steps)
+        ihalf - 2 / w
+        beta  - window shape parameter
+        ww    - window width
+        k     - (output) weights, length ww rounded up to a multiple of 4
+*/
+
+static inline void
+window_weights(const double d, const double ihalf, const double beta, const size_t ww,
+               double * restrict k)
+{
+  const potsynth_v4 step = { 0.0, 1.0, 2.0, 3.0 };
+  const potsynth_v4 zero = { 0.0, 0.0, 0.0, 0.0 };
+  size_t a;
+
+  for (a = 0; a < ww; a += 4)
+    {
+      const potsynth_v4 z = ((d - (double) a) - step) * ihalf;
+      const potsynth_v4 t1 = 1.0 - z * z;
+      const potsynth_u4 in = (potsynth_u4) (t1 > zero); /* inside the window */
+      const potsynth_v4 t = (potsynth_v4) ((potsynth_u4) t1 & in);
+      potsynth_v4 s;
+      int j;
+
+      for (j = 0; j < 4; ++j)
+        s[j] = sqrt(t[j]);
+
+      *(potsynth_v4 *) (k + a) = (potsynth_v4) ((potsynth_u4) exp_v4(beta * (s - 1.0)) & in);
+    }
+}
+
+/*
+cheb_values()
+  Chebyshev polynomials T_0(t), ..., T_(n-1)(t), |t| <= 1
+
+Inputs: t - argument
+        n - number of polynomials
+        T - (output) values, length n rounded up to a multiple of 4
+
+Notes:
+1) Four at a time, by T_(k+4) = 2 T_4 T_k - T_(k-4) with T_(-k) = T_k: a step of
+the three-term recurrence waits for the step before, and here four values wait
+for one step
+*/
+
+static inline void
+cheb_values(const double t, const size_t n, double * restrict T)
+{
+  const double T2 = 2.0 * t * t - 1.0;
+  const double T3 = 2.0 * t * T2 - t;
+  const double T4 = 2.0 * t * T3 - T2;
+  const double m = 2.0 * T4;
+  potsynth_v4 prev = { T4, T3, T2, t };
+  potsynth_v4 cur = { 1.0, t, T2, T3 };
+  size_t k;
+
+  *(potsynth_v4 *) T = cur;
+
+  for (k = 4; k < n; k += 4)
+    {
+      const potsynth_v4 next = m * cur - prev;
+
+      *(potsynth_v4 *) (T + k) = next;
+      prev = cur;
+      cur = next;
+    }
+}
+
+/* sum of x[k] y[k], k < n */
+static inline double
+eval_dot(const double * restrict x, const double * restrict y, const size_t n)
+{
+  const potsynth_v4 zero = { 0.0, 0.0, 0.0, 0.0 };
+  potsynth_v4 s0 = zero, s1 = zero;
+  double sum;
+  size_t k = 0;
+
+  for (; k + 8 <= n; k += 8)
+    {
+      s0 += *(const potsynth_v4 *) (x + k) * *(const potsynth_v4 *) (y + k);
+      s1 += *(const potsynth_v4 *) (x + k + 4) * *(const potsynth_v4 *) (y + k + 4);
+    }
+
+  if (k + 4 <= n)
+    {
+      s0 += *(const potsynth_v4 *) (x + k) * *(const potsynth_v4 *) (y + k);
+      k += 4;
+    }
+
+  s0 += s1;
+  sum = (s0[0] + s0[1]) + (s0[2] + s0[3]);
+
+  for (; k < n; ++k)
+    sum += x[k] * y[k];
+
+  return sum;
+}
+
+#else
+
+/* portable versions of window_weights(), cheb_values() and eval_dot() */
+static inline void
+window_weights(const double d, const double ihalf, const double beta, const size_t ww,
+               double * restrict k)
+{
+  size_t a;
+
+  for (a = 0; a < ww; ++a)
+    k[a] = potsynth_window((d - (double) a) * ihalf, beta);
+}
+
+static inline void
+cheb_values(const double t, const size_t n, double * restrict T)
+{
+  size_t k;
+
+  T[0] = 1.0;
+  if (n > 1)
+    T[1] = t;
+  for (k = 2; k < n; ++k)
+    T[k] = 2.0 * t * T[k - 1] - T[k - 2];
+}
+
+static inline double
+eval_dot(const double * restrict x, const double * restrict y, const size_t n)
+{
+  double sum = 0.0;
+  size_t k;
+
+  for (k = 0; k < n; ++k)
+    sum += x[k] * y[k];
+
+  return sum;
 }
 
 #endif /* POTSYNTH_HAVE_VECEXT */
@@ -744,9 +998,10 @@ fast_point(const double r, const double theta, const double phi, const size_t ld
   double * acc = k2 + round8(ww);
   double * T = acc + 2 * round8(nlayp);
   double * b = T + round8(ncheb);
+  double * wab = b + round8(rho);
   double ph, d1, d2, t;
   long l1, l2;
-  size_t a, i, k, c;
+  size_t a, i, c;
 
   if (!point_finite(r, theta, phi))
     {
@@ -776,10 +1031,16 @@ fast_point(const double r, const double theta, const double phi, const size_t ld
   }
 
   /* window weights */
+  window_weights(d1, ihalf, w->beta, ww, k1);
+  window_weights(d2, ihalf, w->beta, ww, k2);
+
+  /* weights of the w*w nodes, once for all layers */
   for (a = 0; a < ww; ++a)
     {
-      k1[a] = potsynth_window((d1 - (double) a) * ihalf, w->beta);
-      k2[a] = potsynth_window((d2 - (double) a) * ihalf, w->beta);
+      const double wa = k1[a];
+
+      for (i = 0; i < ww; ++i)
+        wab[a * ww + i] = wa * k2[i];
     }
 
   /* radial functions of the caller: the window sum covers the layers of the
@@ -801,7 +1062,7 @@ fast_point(const double r, const double theta, const double phi, const size_t ld
       end = ((first + cnt) * nfunc + 3) & ~((size_t) 3);
 
       window_sum(w->grid + ((size_t) (l1 - w->row_lo) * w->ncols + (size_t) (l2 - w->col_lo)) * nlayp + start,
-                 w->ncols * nlayp, nlayp, end - start, ww, k1, k2, acc);
+                 w->ncols * nlayp, nlayp, end - start, ww, wab, acc);
 
       for (c = 0; c < nfunc; ++c)
         {
@@ -818,7 +1079,7 @@ fast_point(const double r, const double theta, const double phi, const size_t ld
 
   /* w-by-w window sum, all functionals */
   window_sum(w->grid + ((size_t) (l1 - w->row_lo) * w->ncols + (size_t) (l2 - w->col_lo)) * nlayp,
-             w->ncols * nlayp, nlayp, nlayp, ww, k1, k2, acc);
+             w->ncols * nlayp, nlayp, nlayp, ww, wab, acc);
 
   /* radial values b_i(t) */
   if (rad->ud > 0.0)
@@ -833,42 +1094,222 @@ fast_point(const double r, const double theta, const double phi, const size_t ld
       t = 0.0;
     }
 
-  T[0] = 1.0;
-  if (ncheb > 1)
-    T[1] = t;
-  for (k = 2; k < ncheb; ++k)
-    T[k] = 2.0 * t * T[k - 1] - T[k - 2];
+  cheb_values(t, ncheb, T);
 
   for (i = 0; i < rho; ++i)
-    {
-      const double * basis = rad->basis + i * ncheb;
-      double sum = 0.0;
-
-      for (k = 0; k < ncheb; ++k)
-        sum += basis[k] * T[k];
-
-      b[i] = sum;
-    }
+    b[i] = eval_dot(rad->basis + i * ncheb, T, ncheb);
 
   /* radial sum */
   for (c = 0; c < w->nfunc; ++c)
+    out[c * ldo] = eval_dot(b, acc + c * rho, rho);
+
+  return POTSYNTH_SUCCESS;
+}
+
+/*
+sort_bins()
+  Sort bins of a chunk: blocks of 2^shift grid cells in each direction, and one
+bin for the points that are not finite
+
+Inputs: w     - workspace
+        nc    - points of the chunk
+        nts   - threads that sort
+        shift - (output) log2 of the block size
+
+Return: number of bins
+
+Notes:
+1) The blocks are the smallest for which the counters of all threads (one per bin
+each) number no more than half the points: with fewer points per bin a finer
+order no longer brings consecutive points closer, and the sort stays a small
+part of the work for any number of points, also a few
+*/
+
+static size_t
+sort_bins(const potsynth_workspace * w, const size_t nc, const int nts, int * shift)
+{
+  size_t nbins;
+  int s;
+
+  for (s = 0; ; ++s)
     {
-      double sum = 0.0;
+      const size_t nbr = (w->nrows >> s) + 1, nbc = (w->ncols >> s) + 1;
 
-      for (i = 0; i < rho; ++i)
-        sum += b[i] * acc[c * rho + i];
+      nbins = nbr * nbc + 1;
+      if (2 * nbins * (size_t) nts <= nc || (nbr == 1 && nbc == 1))
+        break;
+    }
 
-      out[c * ldo] = sum;
+  *shift = s;
+  return nbins;
+}
+
+/* threads that sort a chunk of nc points */
+static int
+sort_threads(const size_t nc, const potsynth_eval_workspace * ew)
+{
+  return (nc >= POTSYNTH_PAR_MIN) ? ew->nthreads : 1;
+}
+
+/*
+sort_reserve()
+  Allocate the sort arrays for a call with n points (those of its largest
+chunk, the first), unless they are large enough
+
+Inputs: n  - number of points of the call
+        ew - evaluation workspace
+
+Return: success or POTSYNTH_ENOMEM
+*/
+
+static int
+sort_reserve(const size_t n, potsynth_eval_workspace * ew)
+{
+  const size_t nc = (n < ew->chunk) ? n : ew->chunk;
+  const int nts = sort_threads(nc, ew);
+  size_t nhist;
+  int shift;
+
+  nhist = sort_bins(ew->w, nc, nts, &shift) * (size_t) nts;
+
+  if (nc > ew->ncap)
+    {
+      /* at least half as large again, so that calls of growing size allocate rarely */
+      size_t cap = ew->ncap + ew->ncap / 2;
+
+      cap = (cap > ew->chunk) ? ew->chunk : cap;
+      cap = (cap > nc) ? cap : nc;
+
+      free(ew->key);
+      free(ew->order);
+      ew->ncap = 0;
+      ew->key = malloc(cap * sizeof(uint32_t));
+      ew->order = malloc(cap * sizeof(uint32_t));
+      if (ew->key == NULL || ew->order == NULL)
+        {
+          free(ew->key);
+          free(ew->order);
+          ew->key = ew->order = NULL;
+          return POTSYNTH_ENOMEM;
+        }
+
+      ew->ncap = cap;
+    }
+
+  if (nhist > ew->hcap)
+    {
+      free(ew->hist);
+      ew->hcap = 0;
+      ew->hist = malloc(nhist * sizeof(uint32_t));
+      if (ew->hist == NULL)
+        return POTSYNTH_ENOMEM;
+
+      ew->hcap = nhist;
     }
 
   return POTSYNTH_SUCCESS;
 }
 
 /*
+sort_chunk()
+  Order of the points of a chunk by sort bin (sort_bins()): ew->order[j] is the
+j-th point
+
+Inputs: nc         - points of the chunk
+        rc, tc, pc - their coordinates (rc may be NULL)
+        ew         - evaluation workspace, with the sort arrays of sort_reserve()
+
+Notes:
+1) A counting sort in parallel: each thread counts the points of its part of the
+chunk in its own row of counters; the first position of each thread's points of
+each bin follows (bins in order, and within a bin the threads in order, which is
+the order of the points), and each thread places its points. The order is that
+of the serial sort for any number of threads
+*/
+
+static void
+sort_chunk(const size_t nc, const double * rc, const double * tc, const double * pc,
+           potsynth_eval_workspace * ew)
+{
+  const potsynth_workspace * w = ew->w;
+  const int nts = sort_threads(nc, ew);
+  int shift;
+  const size_t nbins = sort_bins(w, nc, nts, &shift);
+  const size_t nbc = (w->ncols >> shift) + 1;
+
+#pragma omp parallel num_threads(nts) if (nts > 1)
+  {
+#ifdef _OPENMP
+    const size_t t = (size_t) omp_get_thread_num(), nt = (size_t) omp_get_num_threads();
+#else
+    const size_t t = 0, nt = 1;
+#endif
+    /* this thread's part of the chunk (a chunk has fewer than 2^32 points) */
+    const size_t i0 = (size_t) ((uint64_t) nc * t / nt);
+    const size_t i1 = (size_t) ((uint64_t) nc * (t + 1) / nt);
+    uint32_t * h = ew->hist + t * nbins;
+    size_t i;
+
+    memset(h, 0, nbins * sizeof(uint32_t));
+
+    for (i = i0; i < i1; ++i)
+      {
+        size_t key = nbins - 1; /* not finite */
+
+        if (point_finite(EVAL_R(rc, i), tc[i], pc[i]))
+          {
+            long l1, l2;
+
+            window_origin(tc[i], reduce_phi(pc[i]), &l1, &l2, w);
+            key = ((size_t) (l1 - w->row_lo) >> shift) * nbc + ((size_t) (l2 - w->col_lo) >> shift);
+          }
+
+        ew->key[i] = (uint32_t) key;
+        ++h[key];
+      }
+
+#pragma omp barrier
+#pragma omp single
+    {
+      uint32_t pos = 0;
+      size_t b, tt;
+
+      for (b = 0; b < nbins; ++b)
+        {
+          for (tt = 0; tt < nt; ++tt)
+            {
+              const uint32_t cnt = ew->hist[tt * nbins + b];
+
+              ew->hist[tt * nbins + b] = pos;
+              pos += cnt;
+            }
+        }
+    }
+
+    for (i = i0; i < i1; ++i)
+      ew->order[h[ew->key[i]]++] = (uint32_t) i;
+  }
+}
+
+/*
 eval_fast()
-  Fast method evaluation: chunks of points, counting sort by grid block,
-parallel over blocks of sorted points. rows = 0: output-major, out[c*n + i];
-rows = 1: point-major, out[i*nfunc + c]
+  Fast method evaluation: chunks of points, each sorted by grid block
+(sort_chunk()), and blocks of sorted points in parallel. rows = 0: output-major,
+out[c*n + i]; rows = 1: point-major, out[i*nfunc + c]
+
+Notes:
+1) The sorted points are read, and their outputs written, in an order the
+processor cannot foresee: the memory of a point POTSYNTH_AHEAD later is asked for
+while the current one is computed
+
+2) Few points on a large grid (fewer than POTSYNTH_SPARSE in the area of a
+window): the windows of consecutive points share little, and nearly all of a
+window comes from memory outside the cache. The processor recognizes the rows
+as they are read, but only after the first misses of each, one after the other;
+asked for together, for the next point, the rows arrive together
+
+3) The requests of notes 1 and 2 are written in the loop and not as functions:
+a call that only requests memory has no effect a compiler must keep
 */
 
 static int
@@ -876,7 +1317,8 @@ eval_fast(const size_t n, const double * r, const double * theta, const double *
           const int rows, double * out, potsynth_eval_workspace * ew)
 {
   const potsynth_workspace * w = ew->w;
-  const size_t nbc = w->ncols / POTSYNTH_SORT_BLOCK + 1;
+  const size_t rstride = w->ncols * w->nlayp;  /* grid row */
+  const size_t wlen = (size_t) w->w * w->nlayp; /* window row */
   int fail = 0;
   size_t s0;
 
@@ -887,45 +1329,12 @@ eval_fast(const size_t n, const double * r, const double * theta, const double *
       const double * tc = theta + s0;
       const double * pc = phi + s0;
       const long nblk = (long) ((nc + POTSYNTH_PAR_BLOCK - 1) / POTSYNTH_PAR_BLOCK);
-      size_t i, k;
+      const int sparse = (nc * (size_t) w->w * (size_t) w->w < POTSYNTH_SPARSE * w->nrows * w->ncols);
       long blk;
-      ptrdiff_t ip; /* a chunk holds up to UINT32_MAX points: more than a long on Windows */
 
-      /* counting sort by grid block: the keys in parallel (each needs the window origin),
-       * the counts and the order serially, so the order does not depend on the threads */
-#pragma omp parallel for private(ip) schedule(static) num_threads(ew->nthreads) if (nc >= POTSYNTH_PAR_MIN)
-      for (ip = 0; ip < (ptrdiff_t) nc; ++ip)
-        {
-          const size_t ii = (size_t) ip;
-          size_t key;
+      sort_chunk(nc, rc, tc, pc, ew);
 
-          if (point_finite(EVAL_R(rc, ii), tc[ii], pc[ii]))
-            {
-              long l1, l2;
-
-              window_origin(tc[ii], reduce_phi(pc[ii]), &l1, &l2, w);
-              key = (size_t) (l1 - w->row_lo) / POTSYNTH_SORT_BLOCK * nbc +
-                    (size_t) (l2 - w->col_lo) / POTSYNTH_SORT_BLOCK;
-            }
-          else
-            {
-              key = ew->nbins - 1;
-            }
-
-          ew->key[ii] = (uint32_t) key;
-        }
-
-      memset(ew->count, 0, (ew->nbins + 1) * sizeof(size_t));
-      for (i = 0; i < nc; ++i)
-        ++(ew->count[ew->key[i] + 1]);
-
-      for (k = 0; k < ew->nbins; ++k)
-        ew->count[k + 1] += ew->count[k];
-
-      for (i = 0; i < nc; ++i)
-        ew->order[ew->count[ew->key[i]]++] = (uint32_t) i;
-
-#pragma omp parallel for private(blk) schedule(dynamic, 4) num_threads(ew->nthreads) reduction(|:fail)
+#pragma omp parallel for private(blk) schedule(dynamic, 4) num_threads(ew->nthreads) reduction(|:fail) if (nblk > 1)
       for (blk = 0; blk < nblk; ++blk)
         {
 #ifdef _OPENMP
@@ -940,6 +1349,52 @@ eval_fast(const size_t n, const double * r, const double * theta, const double *
           for (jj = j0; jj < j1; ++jj)
             {
               const size_t idx = ew->order[jj];
+
+              /* coordinates and outputs of a later point (note 1) */
+              if (jj + POTSYNTH_AHEAD < nc)
+                {
+                  const size_t ia = ew->order[jj + POTSYNTH_AHEAD];
+                  size_t c;
+
+                  POTSYNTH_PREFETCH (tc + ia, 0);
+                  POTSYNTH_PREFETCH (pc + ia, 0);
+                  if (rc != NULL)
+                    POTSYNTH_PREFETCH (rc + ia, 0);
+
+                  if (rows)
+                    {
+                      for (c = 0; c < w->nfunc; c += 8)
+                        POTSYNTH_PREFETCH (out + (s0 + ia) * w->nout + c, 1);
+                    }
+                  else
+                    {
+                      for (c = 0; c < w->nfunc; ++c)
+                        POTSYNTH_PREFETCH (out + c * n + s0 + ia, 1);
+                    }
+                }
+
+              /* window of the next point (note 2) */
+              if (sparse && jj + 1 < nc)
+                {
+                  const size_t in = ew->order[jj + 1];
+
+                  if (point_finite(EVAL_R(rc, in), tc[in], pc[in]))
+                    {
+                      const double * g;
+                      size_t a, q;
+                      long l1, l2;
+
+                      window_origin(tc[in], reduce_phi(pc[in]), &l1, &l2, w);
+                      g = w->grid + ((size_t) (l1 - w->row_lo) * w->ncols + (size_t) (l2 - w->col_lo)) * w->nlayp;
+
+                      for (a = 0; a < (size_t) w->w; ++a)
+                        {
+                          for (q = 0; q < wlen; q += 8)
+                            POTSYNTH_PREFETCH (g + a * rstride + q, 0);
+                        }
+                    }
+                }
+
               if (rows)
                 fail |= fast_point(EVAL_R(rc, idx), tc[idx], pc[idx], 1, out + (s0 + idx) * w->nout, scratch, w);
               else
@@ -970,7 +1425,7 @@ eval_direct(const size_t n, const double * r, const double * theta, const double
   int fail = 0;
   long blk;
 
-#pragma omp parallel for private(blk) schedule(dynamic, unit) num_threads(ew->nthreads) reduction(|:fail)
+#pragma omp parallel for private(blk) schedule(dynamic, unit) num_threads(ew->nthreads) reduction(|:fail) if (nblk > 1)
   for (blk = 0; blk < nblk; ++blk)
     {
 #ifdef _OPENMP

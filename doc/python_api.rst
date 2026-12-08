@@ -561,7 +561,8 @@ All model classes accept these keyword arguments:
    Expert overrides of the oversampling factor, the window width and the radial SVD
    tolerance; 0 means automatic.
 ``chunk``
-   Points per internal chunk; 0 means the default.
+   Points sorted and evaluated together; 0 means the default (one point per 256 bytes of
+   grid, at least 262144).
 ``theta_min``, ``theta_max``
    Colatitude range of the evaluation points in radians (``theta_max = 0`` means
    :math:`\pi`); see :ref:`python-regions`.

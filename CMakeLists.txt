@@ -89,7 +89,7 @@ function(potsynth_target_options target)
   if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     # -ffp-contract=fast: allow fused multiply-add (strict ISO modes disable it,
     # which halves the speed of every inner loop)
-    target_compile_options(${target} PRIVATE -Wall -Wextra -ffp-contract=fast)
+    target_compile_options(${target} PRIVATE -Wall -Wextra -ffp-contract=fast -fno-math-errno)
     if(POTSYNTH_NATIVE_FLAG)
       target_compile_options(${target} PRIVATE ${POTSYNTH_NATIVE_FLAG})
     endif()
