@@ -109,7 +109,8 @@ through ``ctypes``. NumPy arrays are passed without copying, and the Python inte
 lock is released while points are evaluated. The package looks for the library in this
 order:
 
-1. the path in the environment variable ``POTSYNTH_LIBRARY``;
+1. the path in the environment variable ``POTSYNTH_LIBRARY`` (if that library cannot be
+   loaded, the import fails: no other library is tried);
 2. the package directory;
 3. the system library path.
 

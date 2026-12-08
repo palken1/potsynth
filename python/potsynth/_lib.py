@@ -2,7 +2,7 @@
 Low-level ctypes bindings to the potsynth C library.
 
 The shared library is located, in order of preference, from
-  1. the environment variable POTSYNTH_LIBRARY (full path),
+  1. the environment variable POTSYNTH_LIBRARY (full path; an error if it cannot be loaded),
   2. the package directory (a library installed alongside the package, as in the
      wheels),
   3. the system library search path (ctypes.util.find_library).
@@ -167,6 +167,9 @@ def _load():
         try:
             handle = ctypes.CDLL(path)
         except OSError as exc:
+            if path == os.environ.get("POTSYNTH_LIBRARY"):
+                # a library named explicitly is not replaced silently by another one
+                raise ImportError(f"POTSYNTH_LIBRARY={path} cannot be loaded: {exc}") from exc
             errors.append(f"{path}: {exc}")
             continue
         if generic and os.environ.get("POTSYNTH_GENERIC", "0") in ("", "0"):
@@ -303,7 +306,10 @@ def strerror(status):
 
 # error handler: the library reports errors through a handler (like GSL); record
 # the first error of each call per thread, so it can be raised as an exception.
-# POTSYNTH_ETOL is not an error (the set-up succeeded): it is shown as a RuntimeWarning
+# POTSYNTH_ETOL is not an error (the set-up succeeded): its message is kept, and shown as a
+# RuntimeWarning by warn_pending() once the library call has returned. A warning raised
+# here, inside the C callback, could not become an exception (python -W error) and would be
+# attributed to a line of this package
 _errors = threading.local()
 
 ERROR_HANDLER_T = ctypes.CFUNCTYPE(None, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_int)
@@ -311,7 +317,9 @@ ERROR_HANDLER_T = ctypes.CFUNCTYPE(None, ctypes.c_char_p, ctypes.c_char_p, ctype
 
 def _handler(reason, file, line, errno):
     if errno == POTSYNTH_ETOL:
-        warnings.warn(f"potsynth: {reason.decode()}", RuntimeWarning, stacklevel=2)
+        if getattr(_errors, "warnings", None) is None:
+            _errors.warnings = []
+        _errors.warnings.append(reason.decode())
         return
     if getattr(_errors, "first", None) is None:
         _errors.first = (errno, reason.decode())
@@ -324,8 +332,25 @@ lib.potsynth_set_error_handler(_handler_c)
 
 
 def clear_error():
-    """Forget any recorded error (call before a library call)."""
+    """Forget any recorded error and warning (call before a library call)."""
     _errors.first = None
+    _errors.warnings = []
+
+
+_PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def warn_pending():
+    """Show the warnings of the library since clear_error() as RuntimeWarning, attributed
+    to the first caller outside this package (the user's line)."""
+    pending, _errors.warnings = getattr(_errors, "warnings", None) or [], []
+    if not pending:
+        return
+    level, frame = 1, sys._getframe(0)
+    while frame is not None and os.path.dirname(os.path.abspath(frame.f_code.co_filename)) == _PACKAGE_DIR:
+        frame, level = frame.f_back, level + 1
+    for message in pending:
+        warnings.warn(f"potsynth: {message}", RuntimeWarning, stacklevel=level)
 
 
 def last_error(default_status):

@@ -9,7 +9,7 @@ authors:
     given-names: Johnathan
 version: 0.1.0
 license: BSD-3-Clause
-repository-code: "https://github.com/pa345/potsynth"
+repository-code: "https://github.com/palken1/potsynth"
 abstract: >-
   potsynth evaluates spherical harmonic models of internal potential fields
   (geomagnetic and gravity models) at large numbers of scattered points. After a

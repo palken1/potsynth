@@ -382,13 +382,20 @@ class _Evaluator:
     from several threads at once."""
 
     def __init__(self, ptr, nfunc, chunk, needs_r=True):
-        self._model = _ModelHandle(ptr)
+        self._model = _ModelHandle(ptr)    # first: it frees the model if anything below raises
         self._ptr = ptr
         self._nfunc = nfunc
         self._needs_r = needs_r
         self._chunk = chunk
         self._eval_threads = 0
         self._local = threading.local()
+        # the library writes nout values per point into arrays that are sized with nfunc
+        info = _lib.Info_t()
+        lib.potsynth_get_info(ctypes.byref(info), ptr)
+        if int(info.nout) != nfunc:
+            raise RuntimeError(f"potsynth: the library gives {int(info.nout)} outputs per point where this "
+                               f"package expects {nfunc}: the package and the library do not match")
+        _lib.warn_pending()                # "accuracy not reached" of the set-up, if it said so
         self._workspace()                  # fails here, not at the first call, if out of memory
 
     @property

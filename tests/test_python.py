@@ -698,6 +698,9 @@ def test_status():
         i = m.info
         if floor:
             err = rel_err(np.array(m(r, th, ph)), Bref)
+            # the warning points at the line that built the model, not into the package
+            check(len(wl) == 1 and os.path.samefile(wl[0].filename, __file__),
+                  f"warning attributed to {[x.filename for x in wl]}")
             check(len(msgs) == 1 and "not reached" in msgs[0] and i["tol_status"] & potsynth.TOL_RADIAL
                   and i["err_radial"] > 0.5 * eps and i["eps_claim"] >= 2.0 * i["err_radial"]
                   and i["eps_claim"] > eps and err <= 2.0 * i["eps_claim"],
@@ -712,6 +715,19 @@ def test_status():
         check(False, "rmin > rmax did not raise")
     except potsynth.PotsynthError as e:
         check("not reached" not in str(e), f"stale warning in an error: {e}")
+    # with warnings as errors (python -W error) the set-up below the floor raises, and a
+    # set-up that reaches eps afterwards gives no stale warning
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        try:
+            potsynth.MagModel(gh, lmax=L, a=a, rmin=rmin, rmax=rmax, eps=1e-15, method="fast")
+            check(False, "warning as error did not raise")
+        except RuntimeWarning as e:
+            check("not reached" in str(e), f"warning as error: {e}")
+        try:
+            potsynth.MagModel(gh, lmax=L, a=a, rmin=rmin, rmax=rmax, eps=1e-6, method="fast")
+        except RuntimeWarning as e:
+            check(False, f"stale warning after a set-up that raised: {e}")
     print("  status of set-ups that do not reach eps done")
 
 
@@ -723,6 +739,20 @@ def test_version():
     v = ".".join(re.search(rf"POTSYNTH_VERSION_{k}\s+(\d+)", h).group(1) for k in ("MAJOR", "MINOR", "PATCH"))
     check(v == potsynth.__version__, f"version: header {v}, package {potsynth.__version__}")
     print(f"  library: {potsynth.library_path}")
+    # the build reads the version of the package with the pattern in pyproject.toml
+    with open(os.path.join(HERE, "..", "pyproject.toml")) as f:
+        t = f.read()
+    src = re.search(r'\[tool\.scikit-build\.metadata\.version\].*?input = "([^"]+)".*?regex = \'([^\']+)\'', t, re.S)
+    with open(os.path.join(HERE, "..", src.group(1))) as f:
+        found = re.search(src.group(2), f.read(), re.MULTILINE)
+    check(found is not None and found.group("value") == v, f"pyproject.toml does not find the version in {src.group(1)}")
+    # a library named in POTSYNTH_LIBRARY that cannot be loaded is an error, not a silent fallback
+    import subprocess
+    code = "import potsynth" if os.environ.get("POTSYNTH_TEST_INSTALLED", "0") not in ("", "0") else \
+        f"import sys; sys.path.insert(0, {os.path.join(HERE, '..', 'python')!r}); import potsynth"
+    run = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                         env=dict(os.environ, POTSYNTH_LIBRARY=os.path.join(HERE, "no_such_library.so")))
+    check(run.returncode != 0 and "POTSYNTH_LIBRARY" in run.stderr, f"missing POTSYNTH_LIBRARY: {run.stderr[-200:]}")
 
 
 def test_threads():
@@ -749,6 +779,27 @@ def test_threads():
     check(all(np.array_equal(o, ref) for o in out), "four Python threads give the values of one call")
     check(potsynth._lib.lib.potsynth_abi() == potsynth._lib.ABI, "library layout as the bindings")
 
+
+def _strict_under_pytest():
+    """Run as a script, every check is made and the failures are counted. Imported by
+    pytest, a test function fails if one of its checks failed."""
+    import functools
+
+    def strict(test):
+        @functools.wraps(test)
+        def run():
+            before = nfail
+            test()
+            assert nfail == before, f"{nfail - before} check(s) failed (see the FAIL lines)"
+        return run
+
+    for name, value in list(globals().items()):
+        if name.startswith("test_") and callable(value):
+            globals()[name] = strict(value)
+
+
+if __name__ != "__main__":
+    _strict_under_pytest()
 
 if __name__ == "__main__":
     test_version()

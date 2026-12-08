@@ -41,10 +41,12 @@ POTSYNTH_NATIVE = "OFF"
 POTSYNTH_TESTS = "OFF"
 POTSYNTH_EXAMPLES = "OFF"
 
+# the version is written in python/potsynth/_lib.py (VERSION), from which __init__.py takes
+# __version__; tests/test_python.py checks it against include/potsynth.h
 [tool.scikit-build.metadata.version]
 provider = "scikit_build_core.metadata.regex"
-input = "python/potsynth/__init__.py"
-regex = '__version__ = "(?P<value>[^"]+)"'
+input = "python/potsynth/_lib.py"
+regex = '(?m)^VERSION = "(?P<value>[^"]+)"'
 
 # release wheels: cibuildwheel (Linux manylinux/musllinux, macOS, Windows). The wheel
 # does not depend on the Python version, so one CPython build per platform suffices.
