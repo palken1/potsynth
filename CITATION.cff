@@ -5,8 +5,11 @@ type: software
 authors:
   - family-names: Alken
     given-names: Patrick
+    affiliation: "Cooperative Institute for Research in Environmental Sciences, University of Colorado, and National Centers for Environmental Information, NOAA"
   - family-names: Burchill
-    given-names: Johnathan
+    given-names: Johnathan K.
+    orcid: "https://orcid.org/0000-0002-8364-0307"
+    affiliation: "Department of Physics and Astronomy, University of Calgary"
 version: 0.1.0
 license: BSD-3-Clause
 repository-code: "https://github.com/palken1/potsynth"
