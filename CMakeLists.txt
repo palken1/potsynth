@@ -148,7 +148,9 @@ potsynth_target_options(potsynth)
 target_include_directories(potsynth PUBLIC
   $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)
 
-set_target_properties(potsynth PROPERTIES C_VISIBILITY_PRESET hidden)
+# only the public API is exported: also not the C++ symbols of the FFT (src/fft.cc)
+set_target_properties(potsynth PROPERTIES C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden
+                      VISIBILITY_INLINES_HIDDEN ON)
 
 if(BUILD_SHARED_LIBS)
   target_compile_definitions(potsynth PUBLIC POTSYNTH_SHARED)
@@ -197,7 +199,8 @@ if(POTSYNTH_WHEEL)
     add_library(potsynth_generic SHARED ${POTSYNTH_SOURCES})
     potsynth_target_options(potsynth_generic)
     target_compile_definitions(potsynth_generic PUBLIC POTSYNTH_SHARED)
-    set_target_properties(potsynth_generic PROPERTIES C_VISIBILITY_PRESET hidden)
+    set_target_properties(potsynth_generic PROPERTIES C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden
+                          VISIBILITY_INLINES_HIDDEN ON)
     install(TARGETS potsynth_generic LIBRARY DESTINATION potsynth RUNTIME DESTINATION potsynth)
   endif()
 

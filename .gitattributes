@@ -1,0 +1,2 @@
+# not part of a release archive (git archive, and the archive of a tag)
+/prototype export-ignore
