@@ -195,6 +195,11 @@ Tests
    ``test_eval.c``
       The fast method against the direct method, for many models and functional sets.
 
+   ``test_high.c``
+      Both methods at degree 2190 and at the highest degree supported, 2800, against a
+      closed form (a zonal kernel about an oblique axis, by the addition theorem), at
+      colatitudes where the scaling of the Legendre functions matters.
+
    ``test_sets.c``
       Models with several coefficient sets against sums of single-set models; the row
       layout of the outputs against the standard one for all front-ends; components

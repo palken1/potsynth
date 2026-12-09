@@ -17,6 +17,7 @@
  * test_shc.c     - SHC file reader
  * test_ref.c     - magnetic field against extended precision reference values
  * test_eval.c    - fast method against direct method
+ * test_high.c    - both methods at degree 2190 and POTSYNTH_LMAX against a closed form
  * test_radialfn.c - radial functions used by the tests below
  * test_sets.c    - models with several coefficient sets
  * test_region.c  - colatitude range of the evaluation points
@@ -76,6 +77,7 @@
 #include "test_shc.c"
 #include "test_ref.c"
 #include "test_eval.c"
+#include "test_high.c"
 #include "test_radialfn.c"
 #include "test_sets.c"
 #include "test_region.c"
@@ -111,6 +113,7 @@ main(void)
   test_shc();
   test_ref();
   test_eval();
+  test_high();
   test_sets();
   test_region();
   test_vsh();
