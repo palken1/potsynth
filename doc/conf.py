@@ -8,7 +8,12 @@
 project = 'potsynth'
 copyright = '2026, Patrick Alken and Johnathan Burchill'
 author = 'Patrick Alken and Johnathan Burchill'
-release = '0.1.0'
+# the version is that of include/potsynth.h
+import pathlib
+import re
+_header = (pathlib.Path(__file__).resolve().parent.parent / 'include' / 'potsynth.h').read_text()
+release = '.'.join(re.search(rf'POTSYNTH_VERSION_{part}\s+(\d+)', _header).group(1)
+                   for part in ('MAJOR', 'MINOR', 'PATCH'))
 
 # -- General configuration ---------------------------------------------------
 

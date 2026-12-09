@@ -57,6 +57,7 @@ if(BUILD_SHARED_LIBS AND Python3_FOUND)
   set_tests_properties(python PROPERTIES ENVIRONMENT "POTSYNTH_LIBRARY=$<TARGET_FILE:potsynth>")
 endif()
 
-# benchmark
-add_executable(bench bench.c)
-target_link_libraries(bench PRIVATE potsynth)
+# benchmark (the program tests/bench)
+add_executable(potsynth_bench bench.c)
+set_target_properties(potsynth_bench PROPERTIES OUTPUT_NAME bench)
+target_link_libraries(potsynth_bench PRIVATE potsynth)

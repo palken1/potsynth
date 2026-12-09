@@ -1,15 +1,41 @@
 cmake_minimum_required(VERSION 3.15)
-project(potsynth VERSION 0.1.0 LANGUAGES C CXX)
+
+# the version is written once, in include/potsynth.h
+file(STRINGS include/potsynth.h POTSYNTH_VERSION_LINES
+     REGEX "^#define POTSYNTH_VERSION_(MAJOR|MINOR|PATCH) +[0-9]+")
+string(REGEX REPLACE ".*MAJOR +([0-9]+).*MINOR +([0-9]+).*PATCH +([0-9]+).*" "\\1.\\2.\\3"
+       POTSYNTH_VERSION "${POTSYNTH_VERSION_LINES}")
+if(NOT POTSYNTH_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+  message(FATAL_ERROR "POTSYNTH_VERSION_MAJOR, _MINOR and _PATCH not found in include/potsynth.h")
+endif()
+
+project(potsynth VERSION ${POTSYNTH_VERSION} LANGUAGES C CXX)
+
+# built on its own, or as a part of another project (add_subdirectory, FetchContent): then
+# without tests and examples unless they are asked for
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+  set(POTSYNTH_TOP_LEVEL ON)
+else()
+  set(POTSYNTH_TOP_LEVEL OFF)
+endif()
 
 option(POTSYNTH_OPENMP "Use OpenMP threads" ON)
 option(POTSYNTH_NATIVE "Optimize for the build machine (-march=native)" ON)
-option(POTSYNTH_TESTS "Build the tests" ON)
-option(POTSYNTH_EXAMPLES "Build the example programs" ON)
+option(POTSYNTH_TESTS "Build the tests" ${POTSYNTH_TOP_LEVEL})
+option(POTSYNTH_EXAMPLES "Build the example programs" ${POTSYNTH_TOP_LEVEL})
 option(POTSYNTH_NO_VECEXT "Use the portable scalar kernels instead of vector extensions" OFF)
 option(POTSYNTH_WHEEL "Python wheel layout: the library in the package directory; on x86-64 an AVX2/FMA build and a portable build" OFF)
 
-if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+if(POTSYNTH_TOP_LEVEL AND NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
+# the citation file gives the version too: it is not derived, so it is checked
+if(POTSYNTH_TOP_LEVEL AND EXISTS "${PROJECT_SOURCE_DIR}/CITATION.cff")
+  file(STRINGS CITATION.cff POTSYNTH_CFF_VERSION REGEX "^version: ")
+  if(NOT POTSYNTH_CFF_VERSION STREQUAL "version: ${PROJECT_VERSION}")
+    message(SEND_ERROR "CITATION.cff has '${POTSYNTH_CFF_VERSION}', include/potsynth.h has version ${PROJECT_VERSION}")
+  endif()
 endif()
 
 set(CMAKE_C_STANDARD 11)
@@ -116,6 +142,7 @@ function(potsynth_target_options target)
 endfunction()
 
 add_library(potsynth ${POTSYNTH_SOURCES})
+add_library(potsynth::potsynth ALIAS potsynth) # the name find_package(potsynth) gives
 potsynth_target_options(potsynth)
 
 target_include_directories(potsynth PUBLIC
@@ -125,6 +152,15 @@ set_target_properties(potsynth PROPERTIES C_VISIBILITY_PRESET hidden)
 
 if(BUILD_SHARED_LIBS)
   target_compile_definitions(potsynth PUBLIC POTSYNTH_SHARED)
+else()
+  # a program in C that links the static library is linked by a C compiler: it needs
+  # the C++ runtime of src/fft.cc by name (libc++ for Apple's clang, libstdc++ for GCC
+  # and for clang elsewhere; MSVC finds its own)
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
+    target_link_libraries(potsynth INTERFACE c++)
+  elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_link_libraries(potsynth INTERFACE stdc++)
+  endif()
 endif()
 
 if(POTSYNTH_WHEEL)
@@ -179,12 +215,28 @@ else()
     SOVERSION ${POTSYNTH_ABI})
 
   include(GNUInstallDirs)
-  install(TARGETS potsynth
+  install(TARGETS potsynth EXPORT potsynthTargets
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
   install(FILES include/potsynth.h include/potsynth_mag.h include/potsynth_grav.h include/potsynth_vsh.h
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+
+  # CMake package: find_package(potsynth) and the target potsynth::potsynth. Before
+  # version 1 the interface may change between minor versions
+  include(CMakePackageConfigHelpers)
+  set(POTSYNTH_CONFIG_OPENMP OFF)
+  if(OpenMP_C_FOUND AND NOT BUILD_SHARED_LIBS)
+    set(POTSYNTH_CONFIG_OPENMP ON)
+  endif()
+  set(POTSYNTH_CMAKE_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/potsynth)
+  configure_package_config_file(cmake/potsynthConfig.cmake.in potsynthConfig.cmake
+    INSTALL_DESTINATION ${POTSYNTH_CMAKE_DIR})
+  write_basic_package_version_file(potsynthConfigVersion.cmake
+    VERSION ${PROJECT_VERSION} COMPATIBILITY SameMinorVersion)
+  install(EXPORT potsynthTargets NAMESPACE potsynth:: DESTINATION ${POTSYNTH_CMAKE_DIR})
+  install(FILES ${CMAKE_CURRENT_BINARY_DIR}/potsynthConfig.cmake
+    ${CMAKE_CURRENT_BINARY_DIR}/potsynthConfigVersion.cmake DESTINATION ${POTSYNTH_CMAKE_DIR})
 
   # pkg-config file. Libs.private holds what a static link needs in addition
   # (pkg-config --static): the math library and the OpenMP flags

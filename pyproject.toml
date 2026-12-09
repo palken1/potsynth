@@ -25,6 +25,10 @@ classifiers = [
   "Topic :: Scientific/Engineering :: Physics",
 ]
 
+[project.urls]
+Repository = "https://github.com/palken1/potsynth"
+Changelog = "https://github.com/palken1/potsynth/blob/main/CHANGELOG.md"
+
 [tool.scikit-build]
 minimum-version = "build-system.requires"
 cmake.version = ">=3.15"
