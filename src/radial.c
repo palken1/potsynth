@@ -324,7 +324,7 @@ K is the smallest degree at which I_c(K) / 2 is below half a unit in the last
 place of sum_l sqrt(2l+1) wn_{c,l} u1^(l+rpow_c) for every c: finer sampling
 cannot be told from the rounding of the samples
 
-Inputs: uc, ud - centre and half width of [u0, u1]
+Inputs: uc, ud - center and half width of [u0, u1]
         u1     - a / rmin
         lmin   - minimum SH degree
         lmax   - maximum SH degree
@@ -584,7 +584,7 @@ p. With X = U S V^T, b_i(u_j) = V_{ji} / s_j and beta_{i,n} = sum_j s_j V_{ji} u
 which interpolate u^n exactly at the nodes when all K + 1 functions are kept.
 The functions are in order of decreasing singular value, with b_i(u1) >= 0.
 
-Inputs: uc, ud - centre and half width of [u0, u1]
+Inputs: uc, ud - center and half width of [u0, u1]
         u1     - a / rmin
         lmin   - minimum SH degree
         lmax   - maximum SH degree
@@ -796,7 +796,7 @@ rounding of the stored beta and Chebyshev coefficients to double, and of their
 sums at evaluation, changes; I = max_c I_c(K) / F_c is the interpolation bound
 of radial_degree().
 
-Inputs: uc, ud - centre and half width of [u0, u1]
+Inputs: uc, ud - center and half width of [u0, u1]
         lmin   - minimum SH degree
         lmax   - maximum SH degree
         nfunc  - number of functionals

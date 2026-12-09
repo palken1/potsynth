@@ -54,7 +54,15 @@ extern "C" {
  * Prototypes
  */
 
+/* Number of outputs of one field for a set of quantities (0: invalid quantities) */
 POTSYNTH_API size_t potsynth_vsh_nout(const int quantities);
+
+/* Set up a model of nexp vector fields sum_j f_j(r) [a Y r + b Psi + c Phi]. a, b, c:
+ * coefficients of field e and radial function j at x + (e*nrad + j) * potsynth_nlm(),
+ * indexed by potsynth_idx(), or NULL for zero; copied. radial: the radial functions f_j,
+ * or NULL for fields on the sphere (rmin, rmax and the radii of the points are then not
+ * used). Quantity q of field e is output e*nout + q of potsynth_eval(), nout of
+ * potsynth_vsh_nout(). Free with potsynth_free() */
 POTSYNTH_API potsynth_workspace * potsynth_vsh_alloc(const size_t lmin, const size_t lmax, const size_t mmax,
                                                      const size_t nexp,
                                                      const double * a, const double * b, const double * c,

@@ -383,7 +383,7 @@ cases where the bound of potsynth 6523ec7, whose basis was computed in double,
 had a rounding floor above rank_tol: inside r = a at eps = 1e-10, which the
 basis computed in double-double reaches, and eps = 1e-14 on the GOCE shell,
 where the bound stops at the rounding of the stored basis, above rank_tol, with
-a rank that does not grow towards the number of nodes.
+a rank that does not grow toward the number of nodes.
 */
 
 static void

@@ -46,6 +46,14 @@ typedef struct
  */
 
 /* mag.c */
+
+/* Set up a model of the magnetic field B = -grad V from Schmidt semi-normalized Gauss
+ * coefficients gh (nT), indexed by potsynth_idx(l,m,lmin,mmax): g_l^m at m >= 0, h_l^m
+ * at -m; copied. a, rmin, rmax and the radii of the points in km (a is usually
+ * 6371.2); rmin, rmax as for potsynth_alloc(). quantities: POTSYNTH_MAG_xxx. The outputs
+ * of potsynth_eval() are, in this order, those requested of B_r, B_theta, B_phi (nT) and
+ * dB_rr, dB_rt, dB_rp, dB_tt, dB_tp, dB_pp (nT/km); potsynth_mag_nout() counts them (0:
+ * invalid quantities). Free with potsynth_free() */
 POTSYNTH_API potsynth_workspace * potsynth_mag_alloc(const size_t lmin, const size_t lmax, const size_t mmax,
                                                      const double * gh, const double a,
                                                      const double rmin, const double rmax,
@@ -53,8 +61,13 @@ POTSYNTH_API potsynth_workspace * potsynth_mag_alloc(const size_t lmin, const si
 POTSYNTH_API size_t potsynth_mag_nout(const int quantities);
 
 /* shc.c */
+
+/* Read a static model from a Swarm SHC file; lmax truncates it, 0 = all degrees of the
+ * file. Free with potsynth_shc_free() (NULL is ignored) */
 POTSYNTH_API potsynth_shc * potsynth_shc_read(const char * filename, const size_t lmax);
 POTSYNTH_API void potsynth_shc_free(potsynth_shc * shc);
+
+/* potsynth_shc_read() and potsynth_mag_alloc() in one call */
 POTSYNTH_API potsynth_workspace * potsynth_mag_alloc_shc(const char * filename, const size_t lmax, const double a,
                                                          const double rmin, const double rmax,
                                                          const int quantities,

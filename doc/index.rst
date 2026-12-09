@@ -9,8 +9,12 @@ gradients of a potential.
 
 After a one-off set-up, the cost of each evaluation point does not depend on the
 maximum degree :math:`L` of the model. With :math:`10^6` points and :math:`L = 185` it
-is 15--50 times faster than an optimized direct sum. Its accuracy can be set anywhere
-from about :math:`10^{-4}` down to the rounding error of double precision.
+is 12 to 52 times faster than an optimized direct sum on one thread, depending on the
+accuracy, which can be set anywhere from about :math:`10^{-4}` down to the rounding error
+of double precision.
+
+:doc:`usage` gives the conventions for coordinates, units and outputs, and what a model
+costs in memory and time; it is the chapter to read first.
 
 .. toctree::
    :maxdepth: 2
@@ -18,11 +22,12 @@ from about :math:`10^{-4}` down to the rounding error of double precision.
 
    intro.rst
    install.rst
-   algorithm.rst
-   c_api.rst
-   python_api.rst
-   gravity.rst
+   usage.rst
    examples.rst
+   python_api.rst
+   c_api.rst
+   gravity.rst
+   algorithm.rst
 
 Indices and tables
 ==================

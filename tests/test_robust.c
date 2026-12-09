@@ -491,14 +491,14 @@ test_robust(void)
     params.eps = 1e-8;
     wd = potsynth_alloc_sets(1, L, L, 2, c2, a, rmin, rmax, NULL, 1, o2, &params);
     w1 = potsynth_alloc_sets(1, L, L, 1, d, a, rmin, rmax, NULL, 1, o1, &params);
-    ps_test(wd == NULL || w1 == NULL, "robust: cancelling sets allocation");
+    ps_test(wd == NULL || w1 == NULL, "robust: canceling sets allocation");
     if (wd && w1)
       {
         potsynth_info i1;
 
         potsynth_get_info(&info, wd);
         potsynth_get_info(&i1, w1);
-        ps_test(info.rho != i1.rho, "robust: cancelling sets get the rank of their difference (%zu, %zu)",
+        ps_test(info.rho != i1.rho, "robust: canceling sets get the rank of their difference (%zu, %zu)",
                 info.rho, i1.rho);
       }
     potsynth_free(wd);

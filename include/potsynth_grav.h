@@ -65,6 +65,14 @@ POTSYNTH_API extern const potsynth_ellipsoid potsynth_grs80; /* GRS80: a = 63781
  */
 
 /* grav.c */
+
+/* Set up a model of the gravitational potential V = GM/r sum (a/r)^l ... from 4-pi fully
+ * normalized coefficients coef, indexed by potsynth_idx(l,m,lmin,mmax): C_lm at m >= 0,
+ * S_lm at -m; copied. SI units: GM in m^3/s^2; a, rmin, rmax and the radii of the points
+ * in m; rmin, rmax as for potsynth_alloc(). quantities: POTSYNTH_GRAV_xxx. The outputs of
+ * potsynth_eval() are, in this order, those requested of V (m^2/s^2), g_r, g_theta, g_phi
+ * (m/s^2) and T_rr, T_rt, T_rp, T_tt, T_tp, T_pp (1/s^2); potsynth_grav_nout() counts
+ * them (0: invalid quantities). No centrifugal term. Free with potsynth_free() */
 POTSYNTH_API potsynth_workspace * potsynth_grav_alloc(const size_t lmin, const size_t lmax, const size_t mmax,
                                                       const double * coef, const double GM, const double a,
                                                       const double rmin, const double rmax,
@@ -72,18 +80,36 @@ POTSYNTH_API potsynth_workspace * potsynth_grav_alloc(const size_t lmin, const s
 POTSYNTH_API size_t potsynth_grav_nout(const int quantities);
 
 /* geodesy.c */
+
+/* Geodetic latitude (radians) and ellipsoidal height (m) of n points to geocentric
+ * radius (m) and colatitude (radians); r and theta may be the arrays lat and h */
 POTSYNTH_API int potsynth_geodetic2geocentric(const size_t n, const double * lat, const double * h,
                                               const potsynth_ellipsoid * ell, double * r, double * theta);
+
+/* Zonal coefficients C[0..lmax] of the normal gravitational potential of an ellipsoid,
+ * 4-pi normalized, in the scaling of its own GM and a (odd degrees and degrees above 20
+ * are zero) */
 POTSYNTH_API int potsynth_normal_zonals(const potsynth_ellipsoid * ell, const size_t lmax, double * C);
+
+/* Subtract the normal field from the coefficients of a model with GM and a, in place:
+ * they are then those of the disturbing potential T = V - U */
 POTSYNTH_API int potsynth_subtract_normal_field(const size_t lmin, const size_t lmax, const size_t mmax,
                                                double * coef, const double GM, const double a,
                                                const potsynth_ellipsoid * ell);
+
+/* Normal gravity (m/s^2) on the ellipsoid at n geodetic latitudes (radians) */
 POTSYNTH_API int potsynth_normal_gravity(const size_t n, const double * lat, const potsynth_ellipsoid * ell,
                                          double * gamma);
 
 /* gfc.c */
+
+/* Read a static model from an ICGEM .gfc file; lmax truncates it, 0 = max_degree of the
+ * file. The tide system is reported, not converted. Free with potsynth_gfc_free() (NULL
+ * is ignored) */
 POTSYNTH_API potsynth_gfc * potsynth_gfc_read(const char * filename, const size_t lmax);
 POTSYNTH_API void potsynth_gfc_free(potsynth_gfc * gfc);
+
+/* potsynth_gfc_read() and potsynth_grav_alloc() in one call, with GM and a of the file */
 POTSYNTH_API potsynth_workspace * potsynth_grav_alloc_gfc(const char * filename, const size_t lmax,
                                                           const double rmin, const double rmax,
                                                           const int quantities,

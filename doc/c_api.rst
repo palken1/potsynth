@@ -67,7 +67,7 @@ Errors are reported in the same way as in GSL. Every function that detects an
 error calls the current error handler, then returns an error code or ``NULL``.
 Unlike GSL, the default handler does not abort. It prints a message such as::
 
-   potsynth: src/eval.c:181: ERROR: theta outside [0,pi], ... (evaluation point outside the valid domain)
+   potsynth: src/eval.c:356: ERROR: point 12345 (r = 7000, theta = 1.2, phi = 0.5): r outside [rmin, rmax] = [6700, 6900] of the model (evaluation point outside the valid domain)
 
 to ``stderr`` and lets the function return.
 
@@ -415,7 +415,7 @@ normalized coefficients :math:`\bar{C}_{lm}, \bar{S}_{lm}`. It computes the synt
 only:
 
 - no centrifugal term and no normal field are included;
-- coordinates are geocentric spherical, with :math:`r` in metres;
+- coordinates are geocentric spherical, with :math:`r` in meters;
 - coefficients are used as given (no tide-system conversion).
 
 For disturbing quantities, subtract the normal field's even zonal coefficients before
@@ -428,7 +428,7 @@ set-up.
 .. c:macro:: POTSYNTH_GRAV_GR
 
    The radial acceleration :math:`g_r = \partial V/\partial r` (m/s\ :sup:`2`), which is
-   negative (towards the centre).
+   negative (toward the center).
 
 .. c:macro:: POTSYNTH_GRAV_GH
 
@@ -1082,7 +1082,7 @@ Evaluation
    Allocates scratch space for evaluating ``w``.
 
    Points are processed in chunks of at most ``chunk`` points, which the fast method
-   sorts so that consecutive points read neighbouring parts of the grid. 0 selects the
+   sorts so that consecutive points read neighboring parts of the grid. 0 selects the
    default: one point per 256 bytes of grid, and at least 262144, so that the whole grid
    passes through the cache once for many points. :c:func:`potsynth_eval` accepts any
    number of points regardless. The result does not depend on the chunk size.
@@ -1122,7 +1122,8 @@ Evaluation
 
    - **Validation first.** All points are checked before anything is written.
    - **Domain errors.** :c:macro:`POTSYNTH_EDOM` is returned, and the output left
-     untouched, if any point has :math:`\theta \notin [0,\pi]` or :math:`r \le 0`;
+     untouched, with the index of the first such point, its coordinates and the reason in
+     the message, if any point has :math:`\theta \notin [0,\pi]` or :math:`r \le 0`;
      for the fast method, if :math:`r` lies outside :math:`[r_{min}, r_{max}]` or
      :math:`\theta` outside the colatitude range of the model; or, with radial functions
      of the caller, if :math:`r` lies outside :math:`[r_{min}, r_{max}]` (where the

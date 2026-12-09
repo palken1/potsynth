@@ -9,7 +9,7 @@
 #   tsan      ThreadSanitizer, no OpenMP in the library (GCC's OpenMP runtime is
 #             not instrumented); the concurrency test uses pthreads
 #   tsan-omp  ThreadSanitizer with OpenMP: clang, LLVM's libomp and its Archer
-#             tool (which tells ThreadSanitizer about OpenMP's synchronisation),
+#             tool (which tells ThreadSanitizer about OpenMP's synchronization),
 #             4 threads; skipped if clang, libomp or Archer is missing
 #
 # Usage: tests/check.sh [BUILDROOT [config...]]
@@ -91,7 +91,7 @@ for cfg in $CONFIGS; do
     run="setarch $(uname -m) -R"
   fi
 
-  # with OpenMP, Archer supplies the runtime's synchronisation and the runtime's
+  # with OpenMP, Archer supplies the runtime's synchronization and the runtime's
   # own (uninstrumented) code is ignored
   omp=""
   tsanopt=halt_on_error=1

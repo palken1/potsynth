@@ -259,51 +259,119 @@ typedef void potsynth_error_handler_t(const char * reason, const char * file, in
 
 /*
  * Prototypes
+ *
+ * Conventions of all functions: r in the unit of the reference radius a, theta the
+ * geocentric colatitude and phi the longitude in radians. Functions that return int
+ * return POTSYNTH_SUCCESS or an error code POTSYNTH_Exxx; functions that return a
+ * pointer return NULL on error. In both cases the error handler was called first.
+ * Input arrays are copied: the caller keeps and frees its own
  */
 
 /* error.c */
+
+/* Set the handler of errors, or of warnings; NULL restores the default handler, which
+ * prints to stderr and does not abort, and _off silences the reports. Each returns the
+ * previous handler */
 POTSYNTH_API potsynth_error_handler_t * potsynth_set_error_handler(potsynth_error_handler_t * new_handler);
 POTSYNTH_API potsynth_error_handler_t * potsynth_set_error_handler_off(void);
 POTSYNTH_API potsynth_error_handler_t * potsynth_set_warning_handler(potsynth_error_handler_t * new_handler);
 POTSYNTH_API potsynth_error_handler_t * potsynth_set_warning_handler_off(void);
+
+/* Text of an error code (a static string) */
 POTSYNTH_API const char * potsynth_strerror(const int potsynth_errno);
+
+/* Version "major.minor.patch" of the library (a static string) and the layout of its
+ * public structs, to compare with POTSYNTH_VERSION_xxx and POTSYNTH_ABI of the headers a
+ * program was compiled with */
 POTSYNTH_API const char * potsynth_version(void);
 POTSYNTH_API int potsynth_abi(void);
 
 /* setup.c */
+
+/* The parameters with their defaults, and the reserved fields zero: start from these */
 POTSYNTH_API potsynth_parameters potsynth_default_parameters(void);
+
+/* Length of a coefficient vector of degrees lmin..lmax and orders up to mmax, which is
+ * indexed by potsynth_idx() */
 POTSYNTH_API size_t potsynth_nlm(const size_t lmin, const size_t lmax, const size_t mmax);
+
+/* Set up a model of nfunc functionals of one coefficient set (4-pi normalized, length
+ * potsynth_nlm()). rmin, rmax: radial range of the evaluation points, required by the
+ * fast method (choose it tight: a narrower shell needs fewer radial functions); with
+ * 0, 0 the direct method is used. params NULL: the defaults. Free with potsynth_free() */
 POTSYNTH_API potsynth_workspace * potsynth_alloc(const size_t lmin, const size_t lmax, const size_t mmax,
                                                  const double * coef, const double a,
                                                  const double rmin, const double rmax,
                                                  const size_t nfunc, const potsynth_functional * func,
                                                  const potsynth_parameters * params);
+
+/* As potsynth_alloc(), with nset coefficient sets (set s at coef + s * potsynth_nlm())
+ * and outputs that are sums of terms of the sets, all on one grid. radial: radial
+ * functions of the caller in place of the powers of a/r, or NULL */
 POTSYNTH_API potsynth_workspace * potsynth_alloc_sets(const size_t lmin, const size_t lmax, const size_t mmax,
                                                       const size_t nset, const double * coef,
                                                       const double a, const double rmin, const double rmax,
                                                       const potsynth_radial * radial,
                                                       const size_t nout, const potsynth_output * out,
                                                       const potsynth_parameters * params);
+
+/* Free a model (NULL is ignored). Its evaluation workspaces cannot be used afterwards */
 POTSYNTH_API void potsynth_free(potsynth_workspace * w);
+
+/* What the set-up chose (method, window, rank, grid size) and its accuracy */
 POTSYNTH_API int potsynth_get_info(potsynth_info * info, const potsynth_workspace * w);
 
 /* io.c: files of models of the fast method */
+
+/* Write a model of the fast method to a file, in the binary format of the machine;
+ * radial functions of the caller are not stored. POTSYNTH_EFILE if the file cannot be
+ * written (no partial file is left) */
 POTSYNTH_API int potsynth_write(const char * filename, const potsynth_workspace * w);
+
+/* Read a model in place of its set-up. radial: the radial functions, if the model was
+ * set up with any (they are not in the file), or NULL. nthreads: OpenMP threads of its
+ * evaluation, 0 = all available. Free with potsynth_free() */
 POTSYNTH_API potsynth_workspace * potsynth_read(const char * filename, const potsynth_radial * radial,
                                                 const int nthreads);
 
-/* frame.c */
+/* frame.c: other frames, in place, for arrays in the layout of potsynth_eval() */
+
+/* A vector V[k*n + i], k = 0..2: (r, theta, phi) to North-East-Center, (-V_theta,
+ * V_phi, -V_r) */
 POTSYNTH_API void potsynth_vector_rtp2nec(const size_t n, double * V);
+
+/* A symmetric tensor T[k*n + i], k = 0..5: (rr, rt, rp, tt, tp, pp) to North-East-Center
+ * (NN, NE, NC, EE, EC, CC), or to Earth-fixed Cartesian (xx, xy, xz, yy, yz, zz) */
 POTSYNTH_API void potsynth_tensor_rtp2nec(const size_t n, double * T);
 POTSYNTH_API void potsynth_tensor_rtp2xyz(const size_t n, const double * theta, const double * phi, double * T);
 
 /* util.c */
+
+/* 1 if the processor and the operating system support AVX2 and FMA (the Python package
+ * chooses its build of the library with it), else 0 */
 POTSYNTH_API int potsynth_cpu_avx2_fma(void);
 
 /* eval.c */
+
+/* Scratch space for the evaluation of a model. chunk: points sorted and evaluated
+ * together by the fast method, 0 = the default (it does not limit the points of a
+ * call). Each thread that evaluates the model at the same time needs its own. Free with
+ * potsynth_eval_free() (NULL is ignored) */
 POTSYNTH_API potsynth_eval_workspace * potsynth_eval_alloc(const size_t chunk, const potsynth_workspace * w);
 POTSYNTH_API void potsynth_eval_free(potsynth_eval_workspace * ew);
+
+/* OpenMP threads of the calls with this workspace; 0 = those of the model */
 POTSYNTH_API int potsynth_eval_set_threads(potsynth_eval_workspace * ew, const int nthreads);
+
+/* Evaluate all nout outputs of the model at n points; out has n * nout values (nout of
+ * potsynth_get_info(), or of the front-end). potsynth_eval(): output by output,
+ * out[k*n + i]; potsynth_eval_rows(): point by point, out[i*nout + k]. r may be NULL
+ * for a model without radial dependence.
+ *
+ * All points are checked before anything is written: POTSYNTH_EDOM, with the first
+ * such point in the message, if theta is outside [0, pi] or the colatitude range of the
+ * model, r <= 0, or (fast method) r is outside [rmin, rmax]; the whole call then
+ * fails. The outputs of a point with a NaN or infinite coordinate are NaN (no error) */
 POTSYNTH_API int potsynth_eval(const size_t n, const double * r, const double * theta, const double * phi,
                                double * out, potsynth_eval_workspace * ew);
 POTSYNTH_API int potsynth_eval_rows(const size_t n, const double * r, const double * theta, const double * phi,

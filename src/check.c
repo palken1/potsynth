@@ -401,7 +401,7 @@ check_candidates(const potsynth_workspace * w, check_lists * chk)
     const size_t nf2 = w->nf2;
     double * ring = malloc(3 * nrc * nsel * sizeof(double));
     double * lrow = many ? malloc(ncg * nf2 * sizeof(double)) : NULL; /* per component, many */
-    long have = LONG_MIN;                       /* centre row of the sums in the ring */
+    long have = LONG_MIN;                       /* center row of the sums in the ring */
 
     if (ring == NULL || (many && lrow == NULL))
       {

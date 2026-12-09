@@ -86,7 +86,7 @@ class GravModel(_FieldModel):
     """ + OPTIONS_DOC + """
     Calling the model with (r [m], theta [rad, colatitude], phi [rad]) returns a named
     tuple with the requested quantities in the order V, g_r, g_theta, g_phi, T_rr, ...,
-    T_pp, each with the broadcast shape of the inputs. g = grad V: g_r is negative (towards the center)
+    T_pp, each with the broadcast shape of the inputs. g = grad V: g_r is negative (toward the center)
     and g_theta is positive southwards. model.outputs names the outputs, and
     model.quantities holds the requested quantities.
     """

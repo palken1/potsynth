@@ -1,13 +1,96 @@
 # potsynth
 
-Fast synthesis of internal potential-field models at large numbers of scattered points.
-Geomagnetic models (IGRF, CHAOS, lithospheric models) and gravity field models (EGM2008,
-EIGEN, XGM and others in the ICGEM `.gfc` format) are supported, and vector fields given
-by vector spherical harmonic coefficients, which need not be gradients of a potential.
+potsynth evaluates spherical harmonic models of internal potential fields, e.g. geomagnetic
+and gravity field models, at large numbers of scattered points. After a one-off set-up,
+the cost of a point does not depend on the maximum degree of the model, and the accuracy
+can be set from about 1e-4 down to the limits of double precision.
 
-After a one-off set-up, the cost per point does not depend on the maximum degree L.
-With 10^6 points, eps = 1e-10 and 16 threads on an Intel Core Ultra 7 265H, compared
-with the library's own optimized direct sum:
+It is a C library with a Python interface, and has no required dependencies.
+
+## Install
+
+    pip install potsynth
+
+installs the Python package with the library inside (from the first release on PyPI).
+From a checkout of the source, `pip install .` builds the same package, and
+
+    cmake -S . -B build && cmake --build build && (cd build && ctest)
+
+builds and tests the C library. Both need a C11 and a C++11 compiler and CMake 3.15 or
+later.
+
+## Example
+
+```python
+import numpy as np
+import potsynth
+
+# Gauss coefficients g[l, m], h[l, m] in nT (Schmidt semi-normalized): IGRF-13 dipole, 2020
+g = np.zeros((2, 2))
+h = np.zeros((2, 2))
+g[1, 0], g[1, 1], h[1, 1] = -29404.8, -1450.9, 4652.5
+
+# the points lie between 400 and 600 km altitude: radii in km, as the reference radius
+model = potsynth.MagModel((g, h), a=6371.2, rmin=6771.2, rmax=6971.2)
+
+n = 100_000
+r = 6371.2 + np.random.uniform(400.0, 600.0, n)      # geocentric radius, km
+theta = np.arccos(np.random.uniform(-1.0, 1.0, n))   # geocentric colatitude, radians
+phi = np.random.uniform(0.0, 2.0 * np.pi, n)         # longitude, radians
+
+B_r, B_theta, B_phi = model(r, theta, phi)           # nT
+```
+
+Models are also read from files: static magnetic models in the Swarm SHC format (e.g.
+LCS-1), and gravity models in the ICGEM `.gfc` format (e.g. EGM2008), with radii in
+meters and SI units:
+
+```python
+mag = potsynth.MagModel.from_shc("LCS-1.shc", rmin=6771.2, rmax=6971.2)
+grav = potsynth.GravModel.from_gfc("EGM2008.gfc", lmax=720, quantities="V,g",
+                                   rmin=6.60e6, rmax=6.65e6)
+field = grav(r_m, theta, phi)    # field.V, field.g_r, field.g_theta, field.g_phi
+```
+
+The same in C:
+
+```c
+#include <potsynth_mag.h>
+
+potsynth_workspace * w = potsynth_mag_alloc(1, lmax, lmax, gh, 6371.2, 6771.2, 6971.2,
+                                            POTSYNTH_MAG_B, NULL);
+potsynth_eval_workspace * ew = potsynth_eval_alloc(0, w);
+
+/* B[0..n) = B_r, B[n..2n) = B_theta, B[2n..3n) = B_phi */
+int status = potsynth_eval(n, r, theta, phi, B, ew);
+
+potsynth_eval_free(ew);
+potsynth_free(w);
+```
+
+## What it computes
+
+- **Magnetic field:** B = -grad V and its gradient tensor, from Schmidt semi-normalized
+  Gauss coefficients (radii in km, fields in nT).
+- **Gravity field:** the potential V, the acceleration g = grad V and the gravity gradient
+  tensor, from fully normalized coefficients (SI units), with helpers for geodetic
+  coordinates, the normal field and normal gravity.
+- **Vector fields** given by vector spherical harmonic coefficients, which need not be
+  gradients of a potential, and general linear functionals of a potential.
+
+Two methods are available, and the library chooses between them. The fast method builds
+a grid once and then needs a small weighted sum for each point; the direct method is an
+optimized point-by-point sum, used for low degrees and few points. Both are correct at
+every point of the sphere, including the poles.
+
+potsynth is intended for static models of high degree (lithospheric field, gravity field).
+Time-dependent coefficients are not handled: core field models are of low degree, where a
+direct sum is fast.
+
+## Performance
+
+Times for 10^6 random points between 250 and 800 km altitude with eps = 1e-10, on 16
+threads of an Intel Core Ultra 7 265H, compared with the library's own direct sum:
 
 | L    | grid    | set-up  | evaluation | direct sum | speedup |
 |------|---------|---------|------------|------------|---------|
@@ -17,179 +100,40 @@ with the library's own optimized direct sum:
 | 400  | 288 MB  | 0.25 s  | 0.076 s    | 10.8 s     | 141x    |
 | 720  | 0.9 GB  | 1.1 s   | 0.19 s     | 39 s       | 205x    |
 
-The fast method has a one-time set-up (0.07 s at L = 185, 7.6 s for EGM2008 at L = 2190),
-so it pays off from about 20,000-50,000 points; setting `npts_hint` (the expected number of
-points) lets `POTSYNTH_METHOD_AUTO` choose the faster method including set-up.
+The set-up is repaid after about 20,000 to 50,000 points. The grid takes memory: about
+64 L^2 bytes for each output and radial function, which is several gigabytes for a
+gravity model of degree 2190.
 
-The direct sum itself is 4.5-9.5x faster than computing the Legendre functions first
-(`gsl_sf_alf_vsh_array`) and then summing. The library uses the direct sum for low degrees.
+## Documentation
 
-The requested accuracy can be set anywhere from about 1e-4 down to the double-precision
-rounding floor (about 5e-15 relative to max |B|). The method is described in the
-documentation (`doc/algorithm.rst`) and in
-`prototype/Fast_Evaluation_Guide.pdf`.
+The documentation is in `doc/` (Sphinx; `make -C doc html`). Its chapter
+[Using potsynth](https://github.com/palken1/potsynth/blob/main/doc/usage.rst) gives the
+conventions for coordinates, units and outputs, the meaning of the accuracy, and the
+memory and time a model takes. Further chapters:
+[installation](https://github.com/palken1/potsynth/blob/main/doc/install.rst),
+[examples](https://github.com/palken1/potsynth/blob/main/doc/examples.rst),
+[Python interface](https://github.com/palken1/potsynth/blob/main/doc/python_api.rst),
+[C interface](https://github.com/palken1/potsynth/blob/main/doc/c_api.rst),
+[gravity recipes](https://github.com/palken1/potsynth/blob/main/doc/gravity.rst) and
+[the algorithm](https://github.com/palken1/potsynth/blob/main/doc/algorithm.rst).
+Complete example programs in C and Python are in
+[`examples/`](https://github.com/palken1/potsynth/tree/main/examples).
 
-Status: **pre-1.0**. Forward evaluation of static models is implemented and tested.
+## Status
 
-Scope: static, high-degree models (lithospheric field, gravity field). Time-dependent core
-field models are of low degree (13 for IGRF, about 20 for CHAOS), where a parallel direct
-sum is already fast; potsynth does not handle time-dependent coefficients.
-
-Documentation: `doc/` (Sphinx). Build it with `make -C doc html`, then open
-`doc/_build/html/index.html`.
-
-## Design
-
-- C library with a Python interface (`python/potsynth`, via ctypes and NumPy). There is a single
-  implementation.
-- No required dependencies. OpenMP is optional, and an FFT (the header-only C++ pocketfft,
-  BSD) is vendored in `extern/`; building needs a C11 and a C++11 compiler.
-- Double precision throughout. Legendre functions use the Holmes & Featherstone
-  recursions (derived from GSL's `gsl_sf_alf_vsh_array`), with exact power-of-two column
-  scaling. This supports degrees up to `POTSYNTH_LMAX` = 2800.
-- The results are correct at every point on the sphere, including both poles.
-  P/sin(theta) and dP/dtheta are never formed by dividing by sin(theta).
-- A generic core evaluates linear functionals ("functionals") of an internal potential. A
-  model may hold several coefficient sets, with outputs that combine them, and all
-  outputs share one grid; the radial dependence is the powers of a/r or radial functions
-  supplied by the caller (fields known at a number of radii, splines, ...).
-  Front-ends map physical quantities onto functionals:
-  - `potsynth_mag`: B = -grad V and its gradient tensor grad B from Schmidt-normalized
-    Gauss coefficients
-  - `potsynth_grav`: potential V, acceleration g = grad V and gravity gradient tensor
-    T = grad grad V from fully normalized
-    coefficients, with an ICGEM `.gfc` reader. Small helpers (WGS84/GRS80, geodetic
-    coordinates, normal field, normal gravity) and the "Gravity recipes" chapter of the
-    documentation show how to get disturbances, anomalies, height anomalies,
-    deflections and geoid heights from the synthesis.
-  - `potsynth_vsh`: any number of vector fields sum_j f_j(r) [a Y r + b Psi + c Phi],
-    with their surface divergence and curl
-- For large problems: the outputs of a point next to each other (rows of a design
-  matrix), a colatitude range of the points that shrinks the grid, and model files that
-  are read instead of repeating the set-up.
-- The model workspace is read-only after set-up and can be shared between threads.
-  Evaluation does not allocate memory.
-- Coefficients are passed degree by degree, with orders -M..M within each degree (see
-  `potsynth_idx`). Internally all Legendre data are stored M-major, in recursion order.
-
-## Example
-
-```c
-#include <potsynth_mag.h>
-
-potsynth_parameters params = potsynth_default_parameters();
-potsynth_workspace * w;
-potsynth_eval_workspace * ew;
-int status;
-
-params.eps = 1.0e-10;
-
-w = potsynth_mag_alloc(1, lmax, lmax, gh, 6371.2, rmin, rmax, POTSYNTH_MAG_B, &params);
-ew = potsynth_eval_alloc(0, w);
-
-/* B[0..n) = B_r, B[n..2n) = B_theta, B[2n..3n) = B_phi */
-status = potsynth_eval(n, r, theta, phi, B, ew);
-
-potsynth_eval_free(ew);
-potsynth_free(w);
-```
-
-Errors are reported through a GSL-style error handler (`potsynth_set_error_handler()`);
-the default handler prints a message and does not abort.
-
-Python:
-
-```python
-import potsynth
-model = potsynth.MagModel((g, h), rmin=rmin, rmax=rmax, eps=1e-10)
-Br, Btheta, Bphi = model(r, theta, phi)
-```
-
-Models in the Swarm SHC format (e.g. LCS-1) can be read directly:
-`potsynth_mag_alloc_shc("LCS-1.shc", 0, 6371.2, rmin, rmax, POTSYNTH_MAG_B, &params)` in C, or
-`potsynth.MagModel.from_shc("LCS-1.shc", rmin=rmin, rmax=rmax)` in Python.
-
-Gravity models in the ICGEM format (e.g. EGM2008, here truncated at degree 720) give the
-potential and acceleration, with r in metres:
-
-```c
-#include <potsynth_grav.h>
-
-/* out[0..n) = V, out[n..2n) = g_r, then g_theta, g_phi */
-w = potsynth_grav_alloc_gfc("EGM2008.gfc", 720, rmin, rmax,
-                            POTSYNTH_GRAV_V | POTSYNTH_GRAV_G, &params);
-```
-
-```python
-grav = potsynth.GravModel.from_gfc("EGM2008.gfc", lmax=720, quantities="V,g",
-                                   rmin=rmin, rmax=rmax)
-field = grav(r, theta, phi)      # field.V, field.g_r, field.g_theta, field.g_phi
-```
-
-Complete examples are in `examples/`.
-
-## Building
-
-    cmake -S . -B build
-    cmake --build build
-    cd build && ctest
-
-Options:
-- `POTSYNTH_OPENMP` (default ON)
-- `POTSYNTH_NATIVE` (`-march=native`, default ON; turn off for portable binaries)
-- `POTSYNTH_TESTS` (default ON)
-- `POTSYNTH_EXAMPLES` (default ON)
-- `POTSYNTH_NO_VECEXT` (portable scalar kernels; default OFF)
-
-Python package (builds the library and installs it inside the package):
-
-    pip install .
-
-`python -m build` makes a wheel for this machine and `cibuildwheel` the release
-wheels (see `pyproject.toml`). On x86-64 a wheel holds an AVX2/FMA build and a
-portable build of the library, and selects one at import time.
-
-## Testing
-
-`ctest` runs the test program `tests/test.c` and, for shared builds, the Python test.
-`test.c` is built from the library sources and includes `test_*.c`: unit tests of the
-internal components against independent references (long double, brute force, analytic
-identities), the Legendre functions against GSL (if found), the magnetic field against
-extended-precision reference data including both poles, fast versus direct for many
-models, models with several coefficient sets, the colatitude range, vector fields with
-radial functions of the caller, model files, the API contract, and concurrent
-evaluation from 8 threads. Like GSL's tests it
-prints only failures; set `POTSYNTH_TEST_VERBOSE=1` to see every check.
-
-`tests/check.sh` builds and tests every configuration: release, shared, generic scalar
-kernels, ASan+UBSan, and TSan.
-
-## Layout
-
-    include/     public headers (potsynth.h core, potsynth_mag.h, potsynth_grav.h, potsynth_vsh.h)
-    src/         implementation
-    extern/      vendored third-party code (C++ pocketfft)
-    tests/       tests, long-double reference data (tests/data), benchmark
-    python/      Python package (ctypes interface to the shared library)
-    examples/    C and Python examples
-    doc/         Sphinx documentation
-    prototype/   original Python/numba prototype and write-up
-
-## Roadmap
-
-1. ~~Core set-up and fused evaluation; direct method; validation~~ (done)
-2. ~~Swarm SHC reader for static models (e.g. LCS-1)~~ (done)
-3. ~~Python wheels~~ (done: `pyproject.toml` with scikit-build-core and cibuildwheel;
-   x86-64 wheels select an AVX2/FMA or a portable build at import time). Publishing to
-   PyPI is planned for the first release.
-4. ~~Gravity front-end and ICGEM `.gfc` reader~~ (done)
-5. Adjoint (transpose) operator for inversions (separate extension).
+potsynth is at version 0.1 (pre-1.0: the interface may still change between minor
+versions). Changes are listed in
+[`CHANGELOG.md`](https://github.com/palken1/potsynth/blob/main/CHANGELOG.md). The wheels
+for macOS are built without OpenMP and use one thread; build from source with `libomp`
+for threads there.
 
 ## Citing
 
-If you use potsynth in your work, please cite it; see `CITATION.cff` (GitHub shows it
-under "Cite this repository"). Changes between versions are listed in `CHANGELOG.md`.
+If you use potsynth in your work, please cite it; see
+[`CITATION.cff`](https://github.com/palken1/potsynth/blob/main/CITATION.cff) (GitHub
+shows it under "Cite this repository").
 
 ## License
 
-BSD 3-Clause, see `LICENSE`. pocketfft: BSD 3-Clause, see `extern/pocketfft_cpp/LICENSE.md`.
+BSD 3-Clause, see `LICENSE`. The library includes pocketfft (BSD 3-Clause, see
+`extern/pocketfft_cpp/LICENSE.md`).

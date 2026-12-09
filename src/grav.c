@@ -78,7 +78,7 @@ Notes:
 order and as selected by quantities: V (m^2/s^2), g_r (m/s^2, POTSYNTH_GRAV_GR),
 g_theta, g_phi (m/s^2, POTSYNTH_GRAV_GH), then the gradient tensor T_rr, T_rt,
 T_rp, T_tt, T_tp, T_pp (1/s^2, with POTSYNTH_GRAV_T). g_r is negative
-(pointing towards the center), g_theta is positive southwards
+(pointing toward the center), g_theta is positive southwards
 
 2) Each extra functional adds to the set-up time and grid memory of the fast
 method; request only the quantities needed

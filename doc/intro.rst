@@ -106,10 +106,12 @@ are known at a number of radii or in any other radial basis (see
 Gradient tensors are exact at the poles too: the second derivatives are computed
 without dividing by :math:`\sin\theta` (see :ref:`gradient-tensor`).
 
-potsynth computes the spherical harmonic synthesis only. Geodetic quantities built on top
-of it, such as the normal field, gravity disturbances and anomalies, and geoid heights,
-are left to the user. For example, subtracting the normal field's even zonal
-coefficients before set-up gives the disturbing potential and the gravity disturbance.
+potsynth computes the spherical harmonic synthesis. For gravity it adds the small helpers
+that geodetic quantities need: reference ellipsoids, geodetic coordinates, the normal
+field and normal gravity. For example, :c:func:`potsynth_subtract_normal_field` removes
+the normal field's even zonal coefficients before set-up, which gives the disturbing
+potential and the gravity disturbance. :doc:`gravity` shows how gravity disturbances and
+anomalies, height anomalies, deflections of the vertical and geoid heights follow.
 
 Performance
 ===========

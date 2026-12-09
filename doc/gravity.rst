@@ -94,7 +94,7 @@ Bruns' formula gives the height anomaly from :math:`T` and the normal gravity
    zeta = T / potsynth.normal_gravity(lat)              # m, points on the ellipsoid
 
 ``normal_gravity`` is the value on the ellipsoid (:math:`h = 0`). For points above it,
-normal gravity decreases by about 0.3086 mGal per metre of height.
+normal gravity decreases by about 0.3086 mGal per meter of height.
 
 Deflections of the vertical
 ===========================
@@ -121,7 +121,7 @@ Geoid height
 ============
 
 The geoid height :math:`N` differs from the height anomaly :math:`\zeta` by a term that
-depends on the topography, up to a few metres in mountains. It is model-specific, and
+depends on the topography, up to a few meters in mountains. It is model-specific, and
 outside the scope of potsynth. EGM2008 provides it as a separate set of spherical
 harmonic coefficients (``Zeta-to-N``), a plain sum without radial factor. That sum is a
 model with :math:`GM = a = 1`, evaluated at :math:`r = 1`.

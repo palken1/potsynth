@@ -602,7 +602,7 @@ The outputs are written output by output (:c:func:`potsynth_eval`) or point by p
 (:c:func:`potsynth_eval_rows`).
 
 Points are processed in chunks. Within a chunk they are counting-sorted by grid block,
-so consecutive points read neighbouring memory, and blocks of points are distributed
+so consecutive points read neighboring memory, and blocks of points are distributed
 over threads. The blocks are as small as the number of points allows, down to one grid
 cell, and a chunk is large enough (by default one point per 256 bytes of grid) that the
 whole grid passes through the cache once for many points. Where a chunk has few points
@@ -1049,7 +1049,7 @@ L      set-up     direct, per pt   fast, per pt   break-even points
 
 The direct method's cost per point is constant. The fast method's is constant only for
 large point sets: each call also has a fixed cost (starting the threads, sorting the points
-into grid blocks), and larger grids need denser points before neighbouring points share
+into grid blocks), and larger grids need denser points before neighboring points share
 cached grid rows. Measured fast evaluation time per point (16 threads,
 :math:`\varepsilon = 10^{-10}`, 3 functionals, ``tests/bench.c``, best of 3):
 
@@ -1094,7 +1094,7 @@ References
 - A. Dutt, V. Rokhlin, Fast Fourier transforms for nonequispaced data, *SIAM J. Sci.
   Comput.* 14(6), 1368--1393, 1993.
 - S. A. Holmes, W. E. Featherstone, A unified approach to the Clenshaw summation and
-  the recursive computation of very high degree and order normalised associated
+  the recursive computation of very high degree and order normalized associated
   Legendre functions, *J. Geodesy* 76, 279--299, 2002.
 - S. Kunis, D. Potts, Fast spherical Fourier algorithms, *J. Comput. Appl. Math.* 161,
   75--98, 2003.

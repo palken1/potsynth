@@ -166,7 +166,7 @@ Gravity models
       :returns: a named tuple with the requested quantities, in the order ``V``,
          ``g_r``, ``g_theta``, ``g_phi``, ``T_rr``, ``T_rt``, ``T_rp``, ``T_tt``,
          ``T_tp``, ``T_pp``, each with the broadcast shape of the inputs.
-         :math:`g_r` is negative (towards the centre) and :math:`g_\theta` is positive
+         :math:`g_r` is negative (toward the center) and :math:`g_\theta` is positive
          southwards.
 
    .. py:attribute:: outputs
@@ -538,6 +538,23 @@ with the same values, and a point outside the range raises
    ``("f0", "f1", ...)``, the others are ``None``, and an array of shape
    ``(nout,) + shape`` is returned.
 
+**Freeing a model.** The grid of the fast method can take gigabytes, and is freed when
+the model object is collected. To free it at a known point, use the model in a ``with``
+block or call ``model.close()``:
+
+.. code-block:: python
+
+   with potsynth.GravModel.from_gfc("EGM2008.gfc", quantities="g_r", rmin=rmin, rmax=rmax) as model:
+       g_r = model(r, theta, phi).g_r
+
+.. py:method:: Model.close()
+
+   Frees the model now. A closed model cannot be evaluated (``ValueError``); closing it
+   again does nothing. Do not close a model while another thread evaluates it.
+
+``print(model)`` describes a model in one line: its degrees, the number of outputs, the
+method, and for the fast method the accuracy, the shell and the size of the grid.
+
 .. _python-options:
 
 Options
@@ -567,7 +584,9 @@ All model classes accept these keyword arguments:
    Colatitude range of the evaluation points in radians (``theta_max = 0`` means
    :math:`\pi`); see :ref:`python-regions`.
 
-An unknown keyword raises ``TypeError``.
+An unknown keyword raises ``TypeError``, and so does a value of the wrong kind, with the
+name of the option (an integer option accepts a float with an integer value, e.g.
+``npts_hint=1e6``).
 
 Coefficients
 ============
@@ -605,6 +624,8 @@ Exceptions
    Subclass of :py:exc:`PotsynthError` and :py:exc:`ValueError`. Raised when an
    evaluation point lies outside the valid domain: :math:`\theta \notin [0,\pi]`,
    :math:`r \le 0`, or, for the fast method, :math:`r \notin [r_{\min}, r_{\max}]`.
+   The message gives the index of the first such point, its coordinates and the reason;
+   nothing is computed for any point of the call.
 
 Threads
 =======

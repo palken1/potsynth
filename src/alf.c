@@ -9,7 +9,7 @@
  *
  * [1] S. A. Holmes and W. E. Featherstone, A unified approach to the Clenshaw
  *     summation and the recursive computation of very high degree and order
- *     normalised associated Legendre functions, J. Geodesy 76, 279-299, 2002.
+ *     normalized associated Legendre functions, J. Geodesy 76, 279-299, 2002.
  *
  * Differences from GSL:
  *

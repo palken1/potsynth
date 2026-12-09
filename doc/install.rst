@@ -16,6 +16,10 @@ needs a C11 and a C++11 compiler. Once potsynth is published on PyPI, ``pip inst
 install a prebuilt wheel with the library included, and fall back to building from the
 source distribution on platforms without one.
 
+The wheels for Linux and Windows use OpenMP threads. The wheels for macOS are built
+without OpenMP (Apple's compiler has none) and use one thread; for threads on macOS, build
+from source with ``libomp`` installed (``brew install libomp``).
+
 On x86-64 the wheels contain two builds of the library: one for CPUs with AVX2 and FMA
 (every Intel and AMD processor from about 2013--2015 on), and a portable one. The
 package selects the AVX2/FMA build at import time when the processor supports it. The
@@ -47,7 +51,8 @@ Building the C library
 
 To build a shared library, which the Python interface needs, add
 ``-DBUILD_SHARED_LIBS=ON``. To install, run ``cmake --install build --prefix ...``.
-This installs ``potsynth.h``, ``potsynth_mag.h``, ``potsynth_grav.h`` and the library.
+This installs the library, the headers ``potsynth.h``, ``potsynth_mag.h``, ``potsynth_grav.h`` and
+``potsynth_vsh.h``, a pkg-config file and a CMake package (see :ref:`linking`).
 
 CMake options:
 
@@ -59,8 +64,9 @@ option                    default  meaning
 ``POTSYNTH_NO_VECEXT``    OFF      portable scalar kernels instead of GCC/Clang vector
                                    extensions (the scalar kernels are always used with
                                    other compilers)
-``POTSYNTH_TESTS``        ON       build the tests
-``POTSYNTH_EXAMPLES``     ON       build ``example_mag`` and ``example_grav``
+``POTSYNTH_TESTS``        ON       build the tests (OFF when potsynth is part of another project)
+``POTSYNTH_EXAMPLES``     ON       build ``example_mag``, ``example_grav`` and ``example_vsh``
+                                   (OFF when potsynth is part of another project)
 ``POTSYNTH_WHEEL``        OFF      Python wheel layout (set by ``pyproject.toml``)
 ========================  =======  ==========================================================
 
@@ -78,8 +84,23 @@ AVX2 and FMA.
    such as ``-std=c11`` turn it off by default, which makes the inner loops about twice
    as slow.
 
+.. _linking:
+
 Linking
 =======
+
+From CMake, an installed potsynth is found as a package, which gives the include
+directory and the libraries of a shared or a static build:
+
+.. code-block:: cmake
+
+   find_package(potsynth 0.1 REQUIRED)
+   target_link_libraries(myprog PRIVATE potsynth::potsynth)
+
+The source tree can also be made part of a project with ``add_subdirectory()`` or
+``FetchContent``, with the same target name; the tests and examples are then not built.
+
+Without CMake:
 
 .. code-block:: sh
 
@@ -203,5 +224,6 @@ Tests
 ``python``
    The Python interface. Run only for shared builds.
 
-``tests/check.sh`` builds and tests five configurations: release, shared, generic
-scalar kernels, AddressSanitizer+UndefinedBehaviorSanitizer, and ThreadSanitizer.
+``tests/check.sh`` builds and tests six configurations: release, shared, generic
+scalar kernels, AddressSanitizer+UndefinedBehaviorSanitizer, ThreadSanitizer, and
+ThreadSanitizer with OpenMP (skipped if clang with ``libomp`` is not installed).
