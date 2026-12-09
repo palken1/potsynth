@@ -120,7 +120,17 @@ function(potsynth_target_options target)
   if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     # -ffp-contract=fast: allow fused multiply-add (strict ISO modes disable it,
     # which halves the speed of every inner loop)
-    target_compile_options(${target} PRIVATE -Wall -Wextra -ffp-contract=fast -fno-math-errno)
+    target_compile_options(${target} PRIVATE -Wall -Wextra -fno-math-errno)
+    if(POTSYNTH_NO_VECEXT)
+      # the portable kernels: no fusion by the compiler (the code calls fma() where it
+      # wants one). A compiler can make several copies of a loop, vectorized or not,
+      # and fuse the multiply-adds in some of them only, so that a functional's value
+      # would depend on the other functionals of the model; with AVX-512 and newer
+      # compilers it does
+      target_compile_options(${target} PRIVATE -ffp-contract=off)
+    else()
+      target_compile_options(${target} PRIVATE -ffp-contract=fast)
+    endif()
     if(POTSYNTH_NATIVE_FLAG)
       target_compile_options(${target} PRIVATE ${POTSYNTH_NATIVE_FLAG})
     endif()

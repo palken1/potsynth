@@ -41,6 +41,7 @@ if [ -r /proc/cpuinfo ]; then
   echo "vector features: $(grep -m 1 "^flags" /proc/cpuinfo | tr ' ' '\n' | grep -E "^(sse4_2|avx|avx2|fma|avx512[a-z]*)$" | tr '\n' ' ')"
 fi
 "${CC:-cc}" -march=native -Q --help=target 2> /dev/null | grep -E "^ +-march=" || true
+"${CC:-cc}" --version 2> /dev/null | head -n 1 || true
 
 for cfg in $CONFIGS; do
   dir=$ROOT/$cfg
