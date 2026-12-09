@@ -47,11 +47,7 @@ potsynth_mag_nout(const int quantities)
   if (quantities & POTSYNTH_MAG_BH)
     n += 2;
 
-  if (quantities & POTSYNTH_MAG_GRADB)
-    n += 6;
-
-  if (quantities & POTSYNTH_MAG_GRADB_SHEAR)
-    n += (quantities & POTSYNTH_MAG_GRADB) ? 1 : 2; /* dB_tp is an output of the tensor */
+  n += potsynth_tensor_nout((quantities & POTSYNTH_MAG_GRADB) != 0, (quantities & POTSYNTH_MAG_GRADB_SHEAR) != 0);
 
   return n;
 }
@@ -178,23 +174,14 @@ potsynth_mag_alloc(const size_t lmin, const size_t lmax, const size_t mmax, cons
 
   /* grad B = -grad grad V, V = a sum (a/r)^(l+1) ...: scale -a/a^2; the shear is part
    * of the tensor, and takes two functionals alone */
-  if (wantT)
-    {
-      potsynth_tensor_functionals(lmax, -1.0 / a, func + nfunc, rfac);
-      nfunc += 5;
-    }
-  else if (wantS)
-    {
-      potsynth_shear_functionals(lmax, -1.0 / a, func + nfunc, rfac);
-      nfunc += 2;
-    }
+  nfunc += potsynth_tensor_add(lmax, -1.0 / a, wantT, wantS, func + nfunc, rfac);
 
   w = potsynth_alloc(lmin, lmax, mmax, coef, a, rmin, rmax, nfunc, func, params);
 
   free(coef);
   free(rfac);
 
-  if (w != NULL && wantT && potsynth_tensor_outputs(w, wantS) != POTSYNTH_SUCCESS)
+  if (w != NULL && potsynth_tensor_outputs(w, wantT, wantS) != POTSYNTH_SUCCESS)
     {
       potsynth_free(w);
       return NULL; /* reported by potsynth_tensor_outputs() */

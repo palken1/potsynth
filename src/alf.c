@@ -254,8 +254,8 @@ potsynth_alf_column(const size_t m, const double * restrict x, const double * re
 
 #ifdef POTSYNTH_HAVE_VECEXT
 
-/* 4 doubles; aligned(8) permits unaligned access */
-typedef double alf_v4 __attribute__((vector_size(32), aligned(8)));
+/* the kernels below take 8 nodes as two vectors of 4 */
+_Static_assert(POTSYNTH_NB == 8, "alf_accum_blocks() assumes blocks of 8 nodes");
 
 /*
 alf_accum_blocks()
@@ -278,7 +278,7 @@ alf_accum_blocks(const size_t nblk, const size_t nn, const size_t npair, const d
                  const double * restrict Q, const double * restrict E, const double * restrict G,
                  const size_t bs, double * restrict acc)
 {
-  const alf_v4 zero = { 0.0, 0.0, 0.0, 0.0 };
+  const potsynth_v4 zero = { 0.0, 0.0, 0.0, 0.0 };
   const size_t nj = nblk * POTSYNTH_NB;
   size_t k, h;
 
@@ -290,9 +290,9 @@ alf_accum_blocks(const size_t nblk, const size_t nn, const size_t npair, const d
 
       for (h = 0; h < nblk; ++h)
         {
-          const alf_v4 * restrict v = (const alf_v4 *) (V + h * bs); /* v[2 l], v[2 l + 1]: index l */
-          alf_v4 ae0 = zero, ae1 = zero, ao0 = zero, ao1 = zero;
-          alf_v4 be0 = zero, be1 = zero, bo0 = zero, bo1 = zero;
+          const potsynth_v4 * restrict v = (const potsynth_v4 *) (V + h * bs); /* v[2 l], v[2 l + 1]: index l */
+          potsynth_v4 ae0 = zero, ae1 = zero, ao0 = zero, ao1 = zero;
+          potsynth_v4 be0 = zero, be1 = zero, bo0 = zero, bo1 = zero;
           double * restrict a = acc + 4 * k * nj + h * POTSYNTH_NB;
           size_t l = n0[k];
 
@@ -308,7 +308,7 @@ alf_accum_blocks(const size_t nblk, const size_t nn, const size_t npair, const d
 
           for (; l + 1 < nn; l += 2)
             {
-              const alf_v4 e0 = v[2 * l], e1 = v[2 * l + 1], o0 = v[2 * l + 2], o1 = v[2 * l + 3];
+              const potsynth_v4 e0 = v[2 * l], e1 = v[2 * l + 1], o0 = v[2 * l + 2], o1 = v[2 * l + 3];
               const double wa0 = wa[l], wa1 = wa[l + 1];
               const double wb0 = wb[l], wb1 = wb[l + 1];
 
@@ -331,14 +331,14 @@ alf_accum_blocks(const size_t nblk, const size_t nn, const size_t npair, const d
               be1 += wb[l] * v[2 * l + 1];
             }
 
-          *(alf_v4 *) a = ae0;
-          *(alf_v4 *) (a + 4) = ae1;
-          *(alf_v4 *) (a + nj) = ao0;
-          *(alf_v4 *) (a + nj + 4) = ao1;
-          *(alf_v4 *) (a + 2 * nj) = be0;
-          *(alf_v4 *) (a + 2 * nj + 4) = be1;
-          *(alf_v4 *) (a + 3 * nj) = bo0;
-          *(alf_v4 *) (a + 3 * nj + 4) = bo1;
+          *(potsynth_v4 *) a = ae0;
+          *(potsynth_v4 *) (a + 4) = ae1;
+          *(potsynth_v4 *) (a + nj) = ao0;
+          *(potsynth_v4 *) (a + nj + 4) = ao1;
+          *(potsynth_v4 *) (a + 2 * nj) = be0;
+          *(potsynth_v4 *) (a + 2 * nj + 4) = be1;
+          *(potsynth_v4 *) (a + 3 * nj) = bo0;
+          *(potsynth_v4 *) (a + 3 * nj + 4) = bo1;
         }
     }
 }

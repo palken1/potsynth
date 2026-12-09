@@ -45,6 +45,11 @@
 #define POTSYNTH_HAVE_VECEXT         1
 #endif
 
+#ifdef POTSYNTH_HAVE_VECEXT
+/* 4 doubles, the vector of the vector kernels; aligned(8) permits unaligned access */
+typedef double potsynth_v4 __attribute__((vector_size(32), aligned(8)));
+#endif
+
 /* request the memory at p for reading (rw = 0) or writing (rw = 1), ahead of its use */
 #if defined(__GNUC__) || defined(__clang__)
 #define POTSYNTH_PREFETCH(p, rw)     __builtin_prefetch((p), (rw))
@@ -258,6 +263,13 @@ struct potsynth_eval_workspace
                            lines per thread (nalloc rows), or NULL */
 };
 
+/* the values of grid node (row, col) of the fast method: nlayp layers */
+static inline const double *
+potsynth_grid_node(const potsynth_workspace * w, const long row, const long col)
+{
+  return w->grid + ((size_t) (row - w->row_lo) * w->ncols + (size_t) (col - w->col_lo)) * w->nlayp;
+}
+
 /* exponential of semicircle window phi(z) = exp(beta (sqrt(1 - z^2) - 1)) */
 static inline double
 potsynth_window(const double z, const double beta)
@@ -394,7 +406,10 @@ int potsynth_set_outputs(potsynth_workspace * w, const size_t nout, const double
 /* tensor.c */
 void potsynth_tensor_functionals(const size_t lmax, const double f, potsynth_functional * func, double * rfac);
 void potsynth_shear_functionals(const size_t lmax, const double f, potsynth_functional * func, double * rfac);
-int potsynth_tensor_outputs(potsynth_workspace * w, const int shear);
+size_t potsynth_tensor_nout(const int tensor, const int shear);
+size_t potsynth_tensor_add(const size_t lmax, const double f, const int tensor, const int shear,
+                           potsynth_functional * func, double * rfac);
+int potsynth_tensor_outputs(potsynth_workspace * w, const int tensor, const int shear);
 
 /* text.c */
 int potsynth_read_line(FILE * fp, char * line, const size_t size, const char comment, size_t * lineno);

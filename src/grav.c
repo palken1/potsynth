@@ -50,11 +50,7 @@ potsynth_grav_nout(const int quantities)
   if (quantities & POTSYNTH_GRAV_GH)
     n += 2;
 
-  if (quantities & POTSYNTH_GRAV_T)
-    n += 6;
-
-  if (quantities & POTSYNTH_GRAV_T_SHEAR)
-    n += (quantities & POTSYNTH_GRAV_T) ? 1 : 2; /* T_tp is an output of the tensor */
+  n += potsynth_tensor_nout((quantities & POTSYNTH_GRAV_T) != 0, (quantities & POTSYNTH_GRAV_T_SHEAR) != 0);
 
   return n;
 }
@@ -160,22 +156,13 @@ potsynth_grav_alloc(const size_t lmin, const size_t lmax, const size_t mmax, con
 
   /* T = grad grad V, V = GM/a sum (a/r)^(l+1) ...: scale GM/a^3; the shear is part of
    * the tensor, and takes two functionals alone */
-  if (wantT)
-    {
-      potsynth_tensor_functionals(lmax, GM / (a * a * a), func + c, rfac);
-      c += 5;
-    }
-  else if (wantS)
-    {
-      potsynth_shear_functionals(lmax, GM / (a * a * a), func + c, rfac);
-      c += 2;
-    }
+  c += potsynth_tensor_add(lmax, GM / (a * a * a), wantT, wantS, func + c, rfac);
 
   w = potsynth_alloc(lmin, lmax, mmax, coef, a, rmin, rmax, c, func, params);
 
   free(rfac);
 
-  if (w != NULL && wantT && potsynth_tensor_outputs(w, wantS) != POTSYNTH_SUCCESS)
+  if (w != NULL && potsynth_tensor_outputs(w, wantT, wantS) != POTSYNTH_SUCCESS)
     {
       potsynth_free(w);
       return NULL; /* reported by potsynth_tensor_outputs() */

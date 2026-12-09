@@ -660,8 +660,8 @@ validate(const size_t n, const double * r, const double * theta, const double * 
 
 #ifdef POTSYNTH_HAVE_VECEXT
 
-/* 4 doubles; aligned(8) permits unaligned access */
-typedef double potsynth_v4 __attribute__((vector_size(32), aligned(8)));
+/* the window sum reads the layers of a node 4 at a time */
+_Static_assert(POTSYNTH_LAYER_ALIGN % 4 == 0, "window_sum() assumes layers padded to a multiple of 4");
 
 /* number of functionals from which window_sum() adds to sums in memory */
 #define WINDOW_NODE_MAJOR            1024
@@ -1131,7 +1131,7 @@ fast_point(const double r, const double theta, const double phi, const size_t ld
       start = (first * nfunc) & ~((size_t) 3);
       end = ((first + cnt) * nfunc + 3) & ~((size_t) 3);
 
-      window_sum(w->grid + ((size_t) (l1 - w->row_lo) * w->ncols + (size_t) (l2 - w->col_lo)) * nlayp + start,
+      window_sum(potsynth_grid_node(w, l1, l2) + start,
                  w->ncols * nlayp, nlayp, end - start, ww, wab, acc);
 
       for (c = 0; c < nfunc; ++c)
@@ -1148,7 +1148,7 @@ fast_point(const double r, const double theta, const double phi, const size_t ld
     }
 
   /* w-by-w window sum, all functionals */
-  window_sum(w->grid + ((size_t) (l1 - w->row_lo) * w->ncols + (size_t) (l2 - w->col_lo)) * nlayp,
+  window_sum(potsynth_grid_node(w, l1, l2),
              w->ncols * nlayp, nlayp, nlayp, ww, wab, acc);
 
   /* radial values b_i(t) */
@@ -1228,7 +1228,7 @@ sort_counters(const size_t nc, const potsynth_eval_workspace * ew)
   const int nts = sort_threads(nc, ew);
   int shift;
 
-  return sort_bins(ew->w, nc, nts, &shift) * (size_t) nts;
+  return sort_bins(ew->w, nc, nts, &shift) * ((size_t) nts + 1); /* and one total per bin */
 }
 
 /*
@@ -1316,6 +1316,11 @@ chunk in its own row of counters; the first position of each thread's points of
 each bin follows (bins in order, and within a bin the threads in order, which is
 the order of the points), and each thread places its points. The order is that
 of the serial sort for any number of threads
+
+2) The positions are formed in three steps: the total of each bin over the
+threads, and the first position of each thread's points in each bin, both shared
+among the threads by bin, and between them the running sum of the totals, by one
+thread over the bins only
 */
 
 static void
@@ -1339,6 +1344,8 @@ sort_chunk(const size_t nc, const double * rc, const double * tc, const double *
     const size_t i0 = (size_t) ((uint64_t) nc * t / nt);
     const size_t i1 = (size_t) ((uint64_t) nc * (t + 1) / nt);
     uint32_t * h = ew->hist + t * nbins;
+    uint32_t * tot = ew->hist + (size_t) nts * nbins; /* total of each bin */
+    ptrdiff_t b;
     size_t i;
 
     memset(h, 0, nbins * sizeof(uint32_t));
@@ -1360,22 +1367,46 @@ sort_chunk(const size_t nc, const double * rc, const double * tc, const double *
       }
 
 #pragma omp barrier
+#pragma omp for schedule(static)
+    for (b = 0; b < (ptrdiff_t) nbins; ++b)
+      {
+        uint32_t sum = 0;
+        size_t tt;
+
+        for (tt = 0; tt < nt; ++tt)
+          sum += ew->hist[tt * nbins + (size_t) b];
+
+        tot[b] = sum;
+      }
+
 #pragma omp single
     {
       uint32_t pos = 0;
-      size_t b, tt;
+      size_t bb;
 
-      for (b = 0; b < nbins; ++b)
+      for (bb = 0; bb < nbins; ++bb)
         {
-          for (tt = 0; tt < nt; ++tt)
-            {
-              const uint32_t cnt = ew->hist[tt * nbins + b];
+          const uint32_t cnt = tot[bb];
 
-              ew->hist[tt * nbins + b] = pos;
-              pos += cnt;
-            }
+          tot[bb] = pos;
+          pos += cnt;
         }
     }
+
+#pragma omp for schedule(static)
+    for (b = 0; b < (ptrdiff_t) nbins; ++b)
+      {
+        uint32_t pos = tot[b];
+        size_t tt;
+
+        for (tt = 0; tt < nt; ++tt)
+          {
+            const uint32_t cnt = ew->hist[tt * nbins + (size_t) b];
+
+            ew->hist[tt * nbins + (size_t) b] = pos;
+            pos += cnt;
+          }
+      }
 
     for (i = i0; i < i1; ++i)
       ew->order[h[ew->key[i]]++] = (uint32_t) i;
@@ -1476,7 +1507,7 @@ eval_fast(const size_t n, const double * r, const double * theta, const double *
                       long l1, l2;
 
                       window_origin(tc[in], reduce_phi(pc[in]), &l1, &l2, w);
-                      g = w->grid + ((size_t) (l1 - w->row_lo) * w->ncols + (size_t) (l2 - w->col_lo)) * w->nlayp;
+                      g = potsynth_grid_node(w, l1, l2);
 
                       for (a = 0; a < (size_t) w->w; ++a)
                         {

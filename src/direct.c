@@ -142,8 +142,7 @@ potsynth_direct_scratch_size(const potsynth_workspace * w)
 
 #ifdef POTSYNTH_HAVE_VECEXT
 
-/* 4 doubles; aligned(8) permits unaligned access */
-typedef double potsynth_d4 __attribute__((vector_size(32), aligned(8)));
+_Static_assert(POTSYNTH_NB == 8, "the vector kernels take a block of 8 points as two vectors of 4");
 
 /*
  * direct_order_NT(), direct_order_gNT()
@@ -159,12 +158,12 @@ typedef double potsynth_d4 __attribute__((vector_size(32), aligned(8)));
 #define POTSYNTH_DIRECT_ORDER(NT, WITHG, NAME)                                      \
 static void                                                                          \
 NAME(const double * Wm, const size_t nn, const double * ab, const double cl,         \
-     const int * col, potsynth_d4 x, potsynth_d4 t, potsynth_d4 u, potsynth_d4 un,   \
-     potsynth_d4 q1, potsynth_d4 e1, double * acc)                                   \
+     const int * col, potsynth_v4 x, potsynth_v4 t, potsynth_v4 u, potsynth_v4 un,   \
+     potsynth_v4 q1, potsynth_v4 e1, double * acc)                                   \
 {                                                                                    \
-  const potsynth_d4 zero = { 0.0, 0.0, 0.0, 0.0 };                                   \
-  potsynth_d4 A[NT], B[NT], q2 = zero, e2 = zero, g1 = zero, g2 = zero;            \
-  potsynth_d4 qv, ev, gv = zero, rq, re, rg = zero;                                  \
+  const potsynth_v4 zero = { 0.0, 0.0, 0.0, 0.0 };                                   \
+  potsynth_v4 A[NT], B[NT], q2 = zero, e2 = zero, g1 = zero, g2 = zero;            \
+  potsynth_v4 qv, ev, gv = zero, rq, re, rg = zero;                                  \
   size_t k, c;                                                                       \
                                                                                      \
   for (c = 0; c < NT; ++c)                                                          \
@@ -205,7 +204,7 @@ NAME(const double * Wm, const size_t nn, const double * ab, const double cl,    
                                                                                      \
       for (c = 0; c < NT; ++c)                                                      \
         {                                                                            \
-          const potsynth_d4 v = (col[c] == POTSYNTH_COL_Q) ? rq :                    \
+          const potsynth_v4 v = (col[c] == POTSYNTH_COL_Q) ? rq :                    \
                                 (col[c] == POTSYNTH_COL_E) ? re : rg;                \
                                                                                      \
           A[c] += Wm[2 * c * nn + k] * v;                                            \
@@ -215,8 +214,8 @@ NAME(const double * Wm, const size_t nn, const double * ab, const double cl,    
                                                                                      \
   for (c = 0; c < NT; ++c)                                                          \
     {                                                                                \
-      *(potsynth_d4 *) (acc + 2 * c * POTSYNTH_NB) = A[c];                           \
-      *(potsynth_d4 *) (acc + (2 * c + 1) * POTSYNTH_NB) = B[c];                     \
+      *(potsynth_v4 *) (acc + 2 * c * POTSYNTH_NB) = A[c];                           \
+      *(potsynth_v4 *) (acc + (2 * c + 1) * POTSYNTH_NB) = B[c];                     \
     }                                                                                \
 }
 
@@ -234,8 +233,8 @@ POTSYNTH_DIRECT_ORDER(5, 1, direct_order_g5)
 POTSYNTH_DIRECT_ORDER(6, 1, direct_order_g6)
 
 typedef void (*direct_order_fn)(const double *, const size_t, const double *, const double,
-                                const int *, potsynth_d4, potsynth_d4, potsynth_d4, potsynth_d4,
-                                potsynth_d4, potsynth_d4, double *);
+                                const int *, potsynth_v4, potsynth_v4, potsynth_v4, potsynth_v4,
+                                potsynth_v4, potsynth_v4, double *);
 
 #define POTSYNTH_DIRECT_NVEC         6 /* terms per kernel call; more terms are done in groups */
 
@@ -390,7 +389,7 @@ direct_sums(const size_t m, const direct_points * P, double * restrict acc, cons
 
     for (h = 0; h < POTSYNTH_NB; h += 4)
       {
-        potsynth_d4 xv, tv, uv, unv, qv, ev;
+        potsynth_v4 xv, tv, uv, unv, qv, ev;
 
         for (q = 0; q < 4; ++q)
           {

@@ -136,8 +136,9 @@ function(potsynth_target_options target)
       target_compile_options(${target} PRIVATE ${POTSYNTH_NATIVE_FLAG})
     endif()
   elseif(MSVC)
-    # C99 restrict is only a keyword in MSVC's C11 mode; __restrict always works
-    target_compile_options(${target} PRIVATE /fp:contract)
+    # C99 restrict is only a keyword in MSVC's C11 mode; __restrict always works. No
+    # /fp:contract: MSVC builds the portable kernels, which are compiled without fusion
+    # by the compiler (see -ffp-contract=off above)
     target_compile_definitions(${target} PRIVATE restrict=__restrict _CRT_SECURE_NO_WARNINGS)
   endif()
 

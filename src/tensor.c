@@ -89,29 +89,84 @@ potsynth_shear_functionals(const size_t lmax, const double f, potsynth_functiona
 }
 
 /*
+potsynth_tensor_nout()
+  Number of outputs of the gradient tensor and its horizontal shear: 6 for the
+tensor, and then 1 for the shear (T_tp is an output of the tensor), or 2 for the
+shear alone
+
+Inputs: tensor - 1 if the tensor is requested
+        shear  - 1 if the shear is requested
+*/
+
+size_t
+potsynth_tensor_nout(const int tensor, const int shear)
+{
+  return tensor ? 6 + (shear ? 1 : 0) : (shear ? 2 : 0);
+}
+
+/*
+potsynth_tensor_add()
+  Add the functionals of the gradient tensor (5), or of its horizontal shear alone
+(2), scaled by f, to those of a front-end
+
+Inputs: lmax   - maximum SH degree
+        f      - scale factor (see potsynth_tensor_functionals())
+        tensor - 1 if the tensor is requested
+        shear  - 1 if the shear is requested
+        func   - (output) the functionals, from the first free one
+        rfac   - (output) per-degree factors referenced by func, length 5*(lmax+1)
+
+Return: number of functionals added
+*/
+
+size_t
+potsynth_tensor_add(const size_t lmax, const double f, const int tensor, const int shear,
+                    potsynth_functional * func, double * rfac)
+{
+  if (tensor)
+    {
+      potsynth_tensor_functionals(lmax, f, func, rfac);
+      return 5;
+    }
+  else if (shear)
+    {
+      potsynth_shear_functionals(lmax, f, func, rfac);
+      return 2;
+    }
+
+  return 0;
+}
+
+/*
 potsynth_tensor_outputs()
   Define the outputs of a model whose last five functionals are those of
 potsynth_tensor_functionals(): the functionals before them, then the six tensor
 components (rr, rt, rp, tt, tp, pp), with T_tt = (-T_rr + D)/2 and
-T_pp = (-T_rr - D)/2 (zero trace), then D itself if the shear is requested
+T_pp = (-T_rr - D)/2 (zero trace), then D itself if the shear is requested.
+Without the tensor nothing is to be done: the functionals are the outputs
 
-Inputs: w     - workspace
-        shear - 1 to add the output D = T_tt - T_pp
+Inputs: w      - workspace
+        tensor - 1 if the tensor is requested
+        shear  - 1 to add the output D = T_tt - T_pp
 
 Return: success or error
 */
 
 int
-potsynth_tensor_outputs(potsynth_workspace * w, const int shear)
+potsynth_tensor_outputs(potsynth_workspace * w, const int tensor, const int shear)
 {
   const size_t nfunc = w->nfunc;
   const size_t nout = nfunc + (shear ? 2 : 1);
   const size_t c0 = nfunc - 5; /* first tensor functional */
-  double * map = calloc(nout * nfunc, sizeof(double));
-  double * t = map + c0 * nfunc; /* rows of the tensor components */
+  double * map, * t;
   size_t k;
   int status;
 
+  if (!tensor)
+    return POTSYNTH_SUCCESS;
+
+  map = calloc(nout * nfunc, sizeof(double));
+  t = map + c0 * nfunc; /* rows of the tensor components */
   if (map == NULL)
     {
       POTSYNTH_ERROR ("unable to allocate output map", POTSYNTH_ENOMEM);

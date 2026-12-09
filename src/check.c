@@ -111,7 +111,7 @@ check_row_sums(const potsynth_workspace * w, const long row, const size_t nsel, 
                const double * b1, double * s)
 {
   const size_t rho = w->radial_workspace_p->rho, nlayp = w->nlayp, nrc = w->nf2 + 2;
-  const double * g0 = w->grid + ((size_t) (row - w->row_lo) * w->ncols + (size_t) (-1 - w->col_lo)) * nlayp;
+  const double * g0 = potsynth_grid_node(w, row, -1);
   size_t ck, col, i;
 
   for (col = 0; col < nrc; ++col)
