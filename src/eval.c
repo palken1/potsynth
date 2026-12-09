@@ -29,6 +29,7 @@
  * Copyright (C) 2026 Patrick Alken and Johnathan Burchill, BSD 3-Clause License
  */
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -49,6 +50,13 @@
  * such a model has no radial dependence to follow the point */
 #define EVAL_RADIUS_TOL              1.0e-12
 
+/* radius of point i; 1 for a model without radial dependence evaluated without radii */
+#define EVAL_R(r, i)                 (((r) != NULL) ? (r)[i] : 1.0)
+
+/* why a point is outside the domain of a model (validate_point()) */
+enum { POINT_OK = 0, POINT_THETA, POINT_R_SIGN, POINT_R_OVERFLOW, POINT_THETA_RANGE, POINT_R_RANGE,
+       POINT_R_FUNCTIONS };
+
 static size_t round8(const size_t n);
 static size_t fast_scratch_size(const potsynth_workspace * w);
 static int point_finite(const double r, const double theta, const double phi);
@@ -56,7 +64,7 @@ static double reduce_phi(const double phi);
 static void window_origin(const double theta, const double phi, long * l1, long * l2,
                           const potsynth_workspace * w);
 static int validate(const size_t n, const double * r, const double * theta, const double * phi,
-                    potsynth_eval_workspace * ew);
+                    potsynth_eval_workspace * ew, size_t * ibad);
 static void window_sum(const double * g0, const size_t rstride, const size_t nlayp, const size_t nq,
                        const size_t ww, const double * wab, double * acc);
 static int fast_point(const double r, const double theta, const double phi, const size_t ldo,
@@ -287,6 +295,43 @@ potsynth_eval_rows(const size_t n, const double * r, const double * theta, const
   return eval_points(n, r, theta, phi, 1, out, ew);
 }
 
+/* message of a point outside the domain of a model: which point, and why */
+static void
+point_message(const int cause, const size_t i, const double r, const double theta, const double phi,
+              const potsynth_workspace * w, char * msg, const size_t size)
+{
+  const int n = snprintf(msg, size, "point %zu (r = %.12g, theta = %.12g, phi = %.12g): ", i, r, theta, phi);
+  char * p = msg + ((n > 0 && (size_t) n < size) ? (size_t) n : 0);
+  const size_t left = size - (size_t) (p - msg);
+
+  switch (cause)
+    {
+      case POINT_THETA:
+        snprintf(p, left, "theta outside [0, pi]");
+        break;
+
+      case POINT_R_SIGN:
+        snprintf(p, left, "r <= 0");
+        break;
+
+      case POINT_R_OVERFLOW:
+        snprintf(p, left, "(direct method) r so far inside a = %.12g that (a/r)^lmax overflows", w->a);
+        break;
+
+      case POINT_THETA_RANGE:
+        snprintf(p, left, "theta outside the colatitude range [%.12g, %.12g] of the model", w->th_lo, w->th_hi);
+        break;
+
+      case POINT_R_RANGE:
+        snprintf(p, left, "r outside [rmin, rmax] = [%.12g, %.12g] of the model", w->rmin, w->rmax);
+        break;
+
+      default: /* POINT_R_FUNCTIONS */
+        snprintf(p, left, "r outside the range of the radial functions");
+        break;
+    }
+}
+
 /* potsynth_eval() (rows = 0) and potsynth_eval_rows() (rows = 1) */
 static int
 eval_points(const size_t n, const double * r, const double * theta, const double * phi,
@@ -306,13 +351,16 @@ eval_points(const size_t n, const double * r, const double * theta, const double
     }
   else
     {
-      int status = validate(n, r, theta, phi, ew);
+      size_t ibad = 0;
+      const int cause = validate(n, r, theta, phi, ew, &ibad);
+      int status;
 
-      if (status)
+      if (cause != POINT_OK)
         {
-          POTSYNTH_ERROR ("theta outside [0,pi] or of the colatitude range, r <= 0, r outside [rmin,rmax] "
-                          "or of the range of the radial functions, or (direct method) r so far inside a "
-                          "that (a/r)^lmax overflows", status);
+          char msg[320];
+
+          point_message(cause, ibad, EVAL_R(r, ibad), theta[ibad], phi[ibad], w, msg, sizeof(msg));
+          POTSYNTH_ERROR (msg, POTSYNTH_EDOM);
         }
 
       if (w->method == POTSYNTH_METHOD_FAST && sort_reserve(n, ew) != POTSYNTH_SUCCESS)
@@ -461,9 +509,6 @@ window_origin(const double theta, const double phi, long * l1, long * l2, const 
   *l2 = (c1 < w->col_lo) ? w->col_lo : ((c1 > cmax) ? cmax : c1);
 }
 
-/* radius of point i; 1 for a model without radial dependence evaluated without radii */
-#define EVAL_R(r, i)                 (((r) != NULL) ? (r)[i] : 1.0)
-
 /* validate all points before any output is written */
 /* 1 if the points of a model with radial functions of the caller are checked against
  * [rmin, rmax] (given), 0 if against the functions themselves; a model with no radial
@@ -474,28 +519,31 @@ radial_range(const potsynth_workspace * w)
   return w->rfn == NULL || (w->rmin > 0.0 && w->rmin <= w->rmax && isfinite(w->rmax));
 }
 
-/* check one point; scratch: nrad doubles for the radial functions of the caller;
- * lnmax: largest log((a/r)^(lmax+p)) the direct sum can form without overflow */
+/* check one point: POINT_OK, or why it is outside the domain of the model. scratch: nrad
+ * doubles for the radial functions of the caller; lnmax: largest log((a/r)^(lmax+p)) the
+ * direct sum can form without overflow */
 static int
 validate_point(const double ri, const double ti, const double pf, double * scratch,
                const double lnmax, const potsynth_workspace * w)
 {
   const double tmax = 1.0 + EVAL_RANGE_TOL;
   if (!point_finite(ri, ti, pf))
-    return POTSYNTH_SUCCESS; /* NaN output, not an error */
+    return POINT_OK; /* NaN output, not an error */
 
-  if (ti < -POTSYNTH_THETA_TOL || ti > M_PI + POTSYNTH_THETA_TOL || !(ri > 0.0))
-    return POTSYNTH_EDOM;
+  if (ti < -POTSYNTH_THETA_TOL || ti > M_PI + POTSYNTH_THETA_TOL)
+    return POINT_THETA;
+  else if (!(ri > 0.0))
+    return POINT_R_SIGN;
 
   /* direct method: (a/r)^l is a running product, which must not overflow for r < a */
   if (w->method != POTSYNTH_METHOD_FAST && w->nrad == 0 && ri < w->a && log(w->a / ri) > lnmax)
-    return POTSYNTH_EDOM;
+    return POINT_R_OVERFLOW;
 
   /* colatitude range of the stored grid rows: strict, except at an end that is a pole */
   if (w->method == POTSYNTH_METHOD_FAST &&
       (ti < w->th_lo - ((w->th_lo == 0.0) ? POTSYNTH_THETA_TOL : 0.0) ||
        ti > w->th_hi + ((w->th_hi == M_PI) ? POTSYNTH_THETA_TOL : 0.0)))
-    return POTSYNTH_EDOM;
+    return POINT_THETA_RANGE;
 
   if (w->nrad > 0)
     {
@@ -504,19 +552,19 @@ validate_point(const double ri, const double ti, const double pf, double * scrat
        * without a range (direct method), the functions themselves. No radial dependence
        * (rfn NULL): nothing to check, r may be absent */
       if (w->rfn == NULL)
-        return POTSYNTH_SUCCESS;
+        return POINT_OK;
 
       if (radial_range(w))
         {
           if (!(ri >= w->rmin * (1.0 - EVAL_RANGE_TOL) && ri <= w->rmax * (1.0 + EVAL_RANGE_TOL)))
-            return POTSYNTH_EDOM;
+            return POINT_R_RANGE;
         }
       else
         {
           size_t first, cnt;
 
           if (potsynth_radial_eval(w, ri, &first, &cnt, scratch) != POTSYNTH_SUCCESS)
-            return POTSYNTH_EDOM;
+            return POINT_R_FUNCTIONS;
         }
     }
   else if (w->method == POTSYNTH_METHOD_FAST)
@@ -527,15 +575,15 @@ validate_point(const double ri, const double ti, const double pf, double * scrat
       if (rad->ud > 0.0)
         {
           if (fabs((u - rad->uc) / rad->ud) > tmax)
-            return POTSYNTH_EDOM;
+            return POINT_R_RANGE;
         }
       else if (fabs(u - rad->uc) > EVAL_RADIUS_TOL * rad->uc)
         {
-          return POTSYNTH_EDOM;
+          return POINT_R_RANGE;
         }
     }
 
-  return POTSYNTH_SUCCESS;
+  return POINT_OK;
 }
 
 /* validate all points before any output is written; in parallel unless the model has
@@ -543,10 +591,11 @@ validate_point(const double ri, const double ti, const double pf, double * scrat
  * anyway) */
 static int
 validate(const size_t n, const double * r, const double * theta, const double * phi,
-         potsynth_eval_workspace * ew)
+         potsynth_eval_workspace * ew, size_t * ibad)
 {
   const potsynth_workspace * w = ew->w;
   double lnmax = HUGE_VAL;
+  double * scratch = NULL;
   ptrdiff_t i;
 
   if (w->method != POTSYNTH_METHOD_FAST && w->nrad == 0)
@@ -564,13 +613,7 @@ validate(const size_t n, const double * r, const double * theta, const double * 
 
   if ((w->nrad > 0 && !radial_range(w)) || n < POTSYNTH_PAR_MIN || ew->nthreads <= 1)
     {
-      for (i = 0; i < (ptrdiff_t) n; ++i)
-        {
-          if (validate_point(EVAL_R(r, i), theta[i], phi[i], ew->rscratch, lnmax, w) != POTSYNTH_SUCCESS)
-            return POTSYNTH_EDOM;
-        }
-
-      return POTSYNTH_SUCCESS;
+      scratch = ew->rscratch;
     }
   else
     {
@@ -578,10 +621,25 @@ validate(const size_t n, const double * r, const double * theta, const double * 
 
 #pragma omp parallel for private(i) schedule(static) num_threads(ew->nthreads) reduction(|:bad)
       for (i = 0; i < (ptrdiff_t) n; ++i)
-        bad |= (validate_point(EVAL_R(r, i), theta[i], phi[i], NULL, lnmax, w) != POTSYNTH_SUCCESS);
+        bad |= (validate_point(EVAL_R(r, i), theta[i], phi[i], NULL, lnmax, w) != POINT_OK);
 
-      return bad ? POTSYNTH_EDOM : POTSYNTH_SUCCESS;
+      if (!bad)
+        return POINT_OK;
     }
+
+  /* one after the other: all points of a short call, or to the first point that fails */
+  for (i = 0; i < (ptrdiff_t) n; ++i)
+    {
+      const int cause = validate_point(EVAL_R(r, i), theta[i], phi[i], scratch, lnmax, w);
+
+      if (cause != POINT_OK)
+        {
+          *ibad = (size_t) i;
+          return cause;
+        }
+    }
+
+  return POINT_OK;
 }
 
 #ifdef POTSYNTH_HAVE_VECEXT

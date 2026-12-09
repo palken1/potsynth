@@ -835,6 +835,56 @@ def test_threads():
     check(potsynth._lib.lib.potsynth_abi() == potsynth._lib.ABI, "library layout as the bindings")
 
 
+def test_use():
+    """What helps in use: the message of a point outside the domain, the description of a
+    model, closing it, and options of the wrong kind"""
+    rng = np.random.default_rng(11)
+    L, N = 20, 6000
+    gh = rng.normal(size=potsynth.nlm(1, L))
+    r = rng.uniform(6700.0, 6900.0, N)
+    th = np.arccos(rng.uniform(-1.0, 1.0, N))
+    ph = rng.uniform(0.0, 2.0 * np.pi, N)
+    kw = dict(lmax=L, rmin=6700.0, rmax=6900.0, method="fast", nthreads=2)
+    m = potsynth.MagModel(gh, **kw)
+
+    # the first point outside the domain is named, with the reason (also beyond the number
+    # of points from which the validation runs in parallel)
+    for what, index, change, text in (("radius", 4321, ("r", 7000.0), "r outside [rmin, rmax] = [6700, 6900]"),
+                                      ("colatitude", 17, ("th", 3.5), "theta outside [0, pi]"),
+                                      ("sign of r", 5999, ("r", -1.0), "r <= 0")):
+        rr, tt = r.copy(), th.copy()
+        (rr if change[0] == "r" else tt)[index] = change[1]
+        try:
+            m(rr, tt, ph)
+            check(False, f"point outside the domain accepted ({what})")
+        except potsynth.DomainError as exc:
+            check(f"point {index} " in str(exc) and text in str(exc), f"domain error of the {what}: {exc}")
+
+    # description, and a model that is closed
+    check(repr(m).startswith("<potsynth.MagModel: degrees 1 to 20, 3 outputs, fast method"), f"repr: {m!r}")
+    ref = np.array(m(r[:50], th[:50], ph[:50]))
+    with potsynth.MagModel(gh, **kw) as m2:
+        check(np.array_equal(np.array(m2(r[:50], th[:50], ph[:50])), ref), "model in a with block")
+    check(repr(m2) == "<potsynth.MagModel: closed>", f"repr of a closed model: {m2!r}")
+    for use in (lambda: m2(r[:5], th[:5], ph[:5]), lambda: m2.info, lambda: m2.rows(r[:5], th[:5], ph[:5])):
+        try:
+            use()
+            check(False, "closed model used")
+        except ValueError as exc:
+            check("closed" in str(exc), f"closed model: {exc}")
+    m2.close()   # a second time: nothing to do
+
+    # options: numbers of the right kind, and an error that names the option
+    check(potsynth.MagModel(gh, npts_hint=1e6, **kw).info["method"] == "fast", "npts_hint given as a float")
+    for name, value, error in (("npts_hint", "many", TypeError), ("w", 7.5, TypeError), ("eps", None, TypeError),
+                               ("nthreads", -1, ValueError), ("chunk", -3, ValueError)):
+        try:
+            potsynth.MagModel(gh, **dict(kw, **{name: value}))
+            check(False, f"option {name}={value!r} accepted")
+        except error as exc:
+            check(f"option {name} " in str(exc), f"option {name}={value!r}: {exc}")
+
+
 def _strict_under_pytest():
     """Run as a script, every check is made and the failures are counted. Imported by
     pytest, a test function fails if one of its checks failed."""
@@ -868,5 +918,6 @@ if __name__ == "__main__":
     test_vsh()
     test_sets()
     test_threads()
+    test_use()
     print("FAILED" if nfail else "all passed")
     sys.exit(1 if nfail else 0)

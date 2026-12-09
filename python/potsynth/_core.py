@@ -30,7 +30,8 @@ class PotsynthError(RuntimeError):
 
 class DomainError(PotsynthError, ValueError):
     """An evaluation point lies outside the valid domain (theta outside [0, pi],
-    r <= 0, or, for the fast method, r outside [rmin, rmax])."""
+    r <= 0, or, for the fast method, r outside [rmin, rmax]). The message names the
+    first such point and the reason."""
 
 
 class FileError(PotsynthError, OSError):
@@ -151,6 +152,21 @@ def _options(options):
     o = dict(_OPTIONS, **options)
     if o["method"] not in _METHODS:
         raise ValueError(f"method must be one of {sorted(_METHODS)}")
+    # numbers of the right kind, so that an error names the option (npts_hint=1e6 is an integer)
+    for name, default in _OPTIONS.items():
+        if name == "method":
+            continue
+        kind = type(default)
+        try:
+            value = kind(o[name])
+            if value != o[name]:
+                raise ValueError
+        except (TypeError, ValueError):
+            raise TypeError(f"option {name} must be {'an integer' if kind is int else 'a number'}, "
+                            f"not {o[name]!r}") from None
+        if kind is int and value < 0:
+            raise ValueError(f"option {name} must be >= 0")
+        o[name] = value
     p = lib.potsynth_default_parameters()
     p.eps = o["eps"]
     p.method = _METHODS[o["method"]]
@@ -424,7 +440,6 @@ class _Evaluator:
 
     def __init__(self, ptr, nfunc, chunk, needs_r=True):
         self._model = _ModelHandle(ptr)    # first: it frees the model if anything below raises
-        self._ptr = ptr
         self._nfunc = nfunc
         self._needs_r = needs_r
         self._chunk = chunk
@@ -438,6 +453,39 @@ class _Evaluator:
                                f"package expects {nfunc}: the package and the library do not match")
         _lib.warn_pending()                # "accuracy not reached" of the set-up, if it said so
         self._workspace()                  # fails here, not at the first call, if out of memory
+
+    def _open(self):
+        """The C model, or an error if it was closed"""
+        if not self._model.ptr:
+            raise ValueError(f"this {type(self).__name__} was closed")
+        return self._model.ptr
+
+    def close(self):
+        """Free the model now (the grid of the fast method can take gigabytes), and not
+        only when the object is collected. A closed model cannot be evaluated. A model
+        is also closed at the end of a ``with`` block. Do not close a model while
+        another thread evaluates it."""
+        self._local = threading.local()    # the evaluation workspaces, before the model
+        if self._model.ptr:
+            lib.potsynth_free(self._model.ptr)
+            self._model.ptr = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def __repr__(self):
+        name = f"potsynth.{type(self).__name__}"
+        if not self._model.ptr:
+            return f"<{name}: closed>"
+        i = self.info
+        text = f"<{name}: degrees {i['lmin']} to {i['lmax']}, {i['nout']} outputs, {i['method']} method"
+        if i["method"] == "fast":
+            text += (f", eps = {i['eps']:g}, r in [{i['rmin']:g}, {i['rmax']:g}], "
+                     f"grid {i['grid_bytes'] / 2**20:.0f} MB")
+        return text + ">"
 
     @property
     def eval_threads(self):
@@ -454,6 +502,7 @@ class _Evaluator:
         self._eval_threads = n
 
     def _workspace(self):
+        self._open()
         ws = getattr(self._local, "ws", None)
         if ws is None:
             ws = _EvalWorkspace(self._model, self._chunk)
@@ -508,7 +557,7 @@ class _Evaluator:
         to filename + ".json". Radial functions are not stored; give them again when
         reading."""
         _lib.clear_error()
-        status = lib.potsynth_write(os.fsencode(filename), self._ptr)
+        status = lib.potsynth_write(os.fsencode(filename), self._open())
         if status:
             _raise(status, "potsynth_write")
         meta = {"potsynth": _lib.VERSION, "model": type(self).__name__, "outputs": list(self.outputs)}
@@ -527,7 +576,7 @@ class _Evaluator:
         potsynth.TOL_RADIAL and potsynth.TOL_CHECK for the tolerances not reached; the
         set-up then gave a RuntimeWarning)."""
         i = _lib.Info_t()
-        lib.potsynth_get_info(ctypes.byref(i), self._ptr)
+        lib.potsynth_get_info(ctypes.byref(i), self._open())
         d = {name: getattr(i, name) for name, _ in _lib.Info_t._fields_
              if name not in ("reserved", "reserved_i")}
         d["method"] = _METHOD_NAMES.get(d["method"], d["method"])
