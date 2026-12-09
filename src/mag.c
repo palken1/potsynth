@@ -13,7 +13,7 @@
  *
  * The gradient tensor grad B = -grad grad V uses the five tensor functionals of
  * potsynth_tensor_functionals() with scale -1/a (V = a sum (a/r)^(l+1) ...), and
- * an output map giving its six components.
+ * the outputs of potsynth_tensor_outputs() give its six components.
  *
  * Copyright (C) 2026 Patrick Alken and Johnathan Burchill, BSD 3-Clause License
  */
@@ -78,14 +78,13 @@ potsynth_mag_alloc(const size_t lmin, const size_t lmax, const size_t mmax, cons
                    const int quantities, const potsynth_parameters * params)
 {
   const size_t L1 = lmax + 1;
-  const size_t nout = potsynth_mag_nout(quantities);
   const int wantT = (quantities & POTSYNTH_MAG_GRADB) != 0;
-  potsynth_functional func[8];
+  potsynth_functional func[3 + 5]; /* B_r, B_theta, B_phi and the tensor */
   potsynth_workspace * w;
   double * coef, * rfac;
   size_t l, m, nfunc = 0;
 
-  if (nout == 0)
+  if (potsynth_mag_nout(quantities) == 0)
     {
       POTSYNTH_ERROR_NULL ("invalid quantities", POTSYNTH_EINVAL);
     }
@@ -152,30 +151,12 @@ potsynth_mag_alloc(const size_t lmin, const size_t lmax, const size_t mmax, cons
       }
 
     if (quantities & POTSYNTH_MAG_BR)
-      {
-        /* B_r */
-        func[nfunc].rpow = 2;
-        func[nfunc].rfac = rfac_r;
-        func[nfunc].theta = POTSYNTH_THETA_P;
-        func[nfunc].dphi = 0;
-        ++nfunc;
-      }
+      func[nfunc++] = (potsynth_functional) { 2, rfac_r, POTSYNTH_THETA_P, 0 };    /* B_r */
 
     if (quantities & POTSYNTH_MAG_BH)
       {
-        /* B_theta */
-        func[nfunc].rpow = 2;
-        func[nfunc].rfac = rfac_m;
-        func[nfunc].theta = POTSYNTH_THETA_DP;
-        func[nfunc].dphi = 0;
-        ++nfunc;
-
-        /* B_phi */
-        func[nfunc].rpow = 2;
-        func[nfunc].rfac = rfac_m;
-        func[nfunc].theta = POTSYNTH_THETA_PSIN;
-        func[nfunc].dphi = 1;
-        ++nfunc;
+        func[nfunc++] = (potsynth_functional) { 2, rfac_m, POTSYNTH_THETA_DP, 0 };   /* B_theta */
+        func[nfunc++] = (potsynth_functional) { 2, rfac_m, POTSYNTH_THETA_PSIN, 1 }; /* B_phi */
       }
   }
 
@@ -191,24 +172,10 @@ potsynth_mag_alloc(const size_t lmin, const size_t lmax, const size_t mmax, cons
   free(coef);
   free(rfac);
 
-  if (w != NULL && wantT)
+  if (w != NULL && wantT && potsynth_tensor_outputs(w) != POTSYNTH_SUCCESS)
     {
-      const size_t c0 = nfunc - 5; /* first tensor functional = number of field outputs */
-      double map[9 * 8] = { 0.0 };
-      size_t k;
-      int status;
-
-      for (k = 0; k < c0; ++k)
-        map[k * nfunc + k] = 1.0;
-
-      potsynth_tensor_map(nfunc, c0, map + c0 * nfunc);
-
-      status = potsynth_set_outputs(w, nout, map);
-      if (status)
-        {
-          potsynth_free(w);
-          return NULL; /* reported by potsynth_set_outputs() */
-        }
+      potsynth_free(w);
+      return NULL; /* reported by potsynth_tensor_outputs() */
     }
 
   return w;

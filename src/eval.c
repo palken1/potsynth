@@ -41,6 +41,14 @@
 #define POTSYNTH_SPARSE              8           /* points per window area below which the next window is requested */
 #define POTSYNTH_AHEAD               4           /* points ahead whose memory is requested */
 
+/* a point may lie this far outside the radial range of the model, relative to the range
+ * (in a/r, half its width) or, with radial functions of the caller, to r: the rounding of a
+ * radius computed by the caller. It is evaluated at the end of the range */
+#define EVAL_RANGE_TOL               1.0e-10
+/* a model of one radius (rmin = rmax): relative distance of a/r from it. Smaller, because
+ * such a model has no radial dependence to follow the point */
+#define EVAL_RADIUS_TOL              1.0e-12
+
 static size_t round8(const size_t n);
 static size_t fast_scratch_size(const potsynth_workspace * w);
 static int point_finite(const double r, const double theta, const double phi);
@@ -205,24 +213,12 @@ potsynth_eval_free(potsynth_eval_workspace * ew)
   if (ew == NULL)
     return; /* as free(NULL) */
 
-  if (ew->key)
-    free(ew->key);
-
-  if (ew->order)
-    free(ew->order);
-
-  if (ew->hist)
-    free(ew->hist);
-
-  if (ew->tscratch)
-    potsynth_aligned_free(ew->tscratch);
-
-  if (ew->rscratch)
-    free(ew->rscratch);
-
-  if (ew->oscratch)
-    potsynth_aligned_free(ew->oscratch);
-
+  free(ew->key);
+  free(ew->order);
+  free(ew->hist);
+  potsynth_aligned_free(ew->tscratch);
+  free(ew->rscratch);
+  potsynth_aligned_free(ew->oscratch);
   free(ew);
 }
 
@@ -484,7 +480,7 @@ static int
 validate_point(const double ri, const double ti, const double pf, double * scratch,
                const double lnmax, const potsynth_workspace * w)
 {
-  const double tmax = 1.0 + 1.0e-10;
+  const double tmax = 1.0 + EVAL_RANGE_TOL;
   if (!point_finite(ri, ti, pf))
     return POTSYNTH_SUCCESS; /* NaN output, not an error */
 
@@ -512,7 +508,7 @@ validate_point(const double ri, const double ti, const double pf, double * scrat
 
       if (radial_range(w))
         {
-          if (!(ri >= w->rmin * (1.0 - 1.0e-10) && ri <= w->rmax * (1.0 + 1.0e-10)))
+          if (!(ri >= w->rmin * (1.0 - EVAL_RANGE_TOL) && ri <= w->rmax * (1.0 + EVAL_RANGE_TOL)))
             return POTSYNTH_EDOM;
         }
       else
@@ -533,7 +529,7 @@ validate_point(const double ri, const double ti, const double pf, double * scrat
           if (fabs((u - rad->uc) / rad->ud) > tmax)
             return POTSYNTH_EDOM;
         }
-      else if (fabs(u - rad->uc) > 1.0e-12 * rad->uc)
+      else if (fabs(u - rad->uc) > EVAL_RADIUS_TOL * rad->uc)
         {
           return POTSYNTH_EDOM;
         }

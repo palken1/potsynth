@@ -9,6 +9,7 @@
  * test_quad.c    - Gauss-Legendre quadrature, window transform, window width
  * test_fft.c     - FFT conventions relied on by the set-up (potsynth_fft.h)
  * test_dd.c      - double-double arithmetic of the radial set-up
+ * test_svd.c     - triangular factor and Jacobi method of the radial basis
  * test_radial.c  - radial basis
  * test_rule.c    - choice of the rank and the window width, status of a set-up that does not reach eps
  * test_alf.c     - Legendre columns, accumulation kernel, column scaling
@@ -65,6 +66,7 @@
 #include "test_quad.c"
 #include "test_fft.c"
 #include "test_dd.c"
+#include "test_svd.c"
 #include "test_radial.c"
 #include "test_window.c"
 #include "test_rule.c"
@@ -99,6 +101,7 @@ main(void)
   test_quad();
   test_fft();
   test_dd();
+  test_svd();
   test_radial();
   test_window_shell();
   test_rule();

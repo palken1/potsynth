@@ -39,8 +39,24 @@
 #define POTSYNTH_GFC_LINE            4096 /* maximum line length */
 #define POTSYNTH_GFC_TOKEN           128  /* maximum token length */
 
-static int gfc_read_line(FILE * fp, char * line, size_t * lineno);
-static const char * gfc_token(const char * p, char * tok);
+/* values of the header of a gfc file */
+typedef struct
+{
+  double GM;            /* earth_gravity_constant, or -1: not given */
+  double a;             /* radius, or -1 */
+  long max_degree;      /* max_degree, or -1 */
+  int unnormalized;     /* 1 if norm is unnormalized */
+  char modelname[128];
+  char tide_system[64];
+} gfc_header;
+
+static int gfc_read(FILE * fp, const char * filename, const size_t lmax, potsynth_gfc ** gfc_p,
+                    char * msg, const size_t nmsg);
+static int gfc_read_header(FILE * fp, const char * filename, gfc_header * hdr, size_t * lineno,
+                           char * msg, const size_t nmsg);
+static int gfc_read_coef(FILE * fp, const char * filename, const gfc_header * hdr, potsynth_gfc * gfc,
+                         unsigned char * seen, size_t * lineno, long * lseen, char * msg,
+                         const size_t nmsg);
 static int gfc_strieq(const char * a, const char * b);
 static double gfc_unnorm_factor(const size_t l, const size_t m);
 
@@ -71,31 +87,129 @@ degree-ordered file that was cut short
 potsynth_gfc *
 potsynth_gfc_read(const char * filename, const size_t lmax)
 {
-  char line[POTSYNTH_GFC_LINE];
-  char tok[POTSYNTH_GFC_TOKEN];
   char msg[POTSYNTH_GFC_LINE + 256];
-  potsynth_gfc * gfc;
-  unsigned char * seen;
-  size_t lineno = 0, hdr_errline = 0, nlm;
-  long max_degree = -1, lseen = -1;
-  double GM = -1.0, a = -1.0;
-  int unnormalized = 0, end_of_head = 0, status, rderr;
-  char modelname[128] = "", tide_system[64] = "unknown";
-  const char * hdr_err = NULL;
-  FILE * fp;
+  potsynth_gfc * gfc = NULL;
+  FILE * fp = fopen(filename, "r");
+  int status;
 
-  fp = fopen(filename, "r");
   if (fp == NULL)
     {
       snprintf(msg, sizeof(msg), "unable to open gfc file %s", filename);
       POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
     }
 
-  /* header */
-  while ((status = gfc_read_line(fp, line, &lineno)) == 0)
+  /* an error of the reader leaves its message in msg */
+  status = gfc_read(fp, filename, lmax, &gfc, msg, sizeof(msg));
+  fclose(fp);
+
+  if (status)
     {
-      const char * p = gfc_token(line, tok);
-      char val[POTSYNTH_GFC_TOKEN];
+      potsynth_gfc_free(gfc);
+      POTSYNTH_ERROR_NULL (msg, status);
+    }
+
+  return gfc;
+}
+
+/*
+gfc_read()
+  Read the header and the coefficients of a gfc file
+
+Inputs: fp       - file
+        filename - its name, for the messages
+        lmax     - maximum degree to read, or 0 for max_degree of the file
+        gfc_p    - (output) model; the caller frees it, also after an error
+        msg      - (output) message of an error, length nmsg
+
+Return: success or error
+*/
+
+static int
+gfc_read(FILE * fp, const char * filename, const size_t lmax, potsynth_gfc ** gfc_p,
+         char * msg, const size_t nmsg)
+{
+  gfc_header hdr;
+  potsynth_gfc * gfc;
+  unsigned char * seen;
+  size_t lineno = 0, nlm;
+  long lseen = -1; /* largest degree of a coefficient line */
+  int status;
+
+  status = gfc_read_header(fp, filename, &hdr, &lineno, msg, nmsg);
+  if (status)
+    return status;
+
+  if (lmax > (size_t) hdr.max_degree)
+    /* compared as size_t: long is 32 bits on Windows */
+    return potsynth_message(msg, nmsg, POTSYNTH_EINVAL, "%s: requested lmax = %zu exceeds max_degree = %ld",
+                            filename, lmax, hdr.max_degree);
+  else if (lmax == 0 && hdr.max_degree > POTSYNTH_LMAX)
+    return potsynth_message(msg, nmsg, POTSYNTH_EUNSUP,
+                            "%s: max_degree = %ld exceeds POTSYNTH_LMAX; give a smaller lmax",
+                            filename, hdr.max_degree);
+  else if (lmax > POTSYNTH_LMAX)
+    return potsynth_message(msg, nmsg, POTSYNTH_EUNSUP, "lmax exceeds POTSYNTH_LMAX");
+
+  *gfc_p = gfc = calloc(1, sizeof(potsynth_gfc));
+  if (gfc == NULL)
+    return potsynth_message(msg, nmsg, POTSYNTH_ENOMEM, "unable to allocate gfc model");
+
+  gfc->lmin = 0;
+  gfc->lmax = (lmax > 0) ? lmax : (size_t) hdr.max_degree;
+  gfc->mmax = gfc->lmax;
+  gfc->GM = hdr.GM;
+  gfc->a = hdr.a;
+  snprintf(gfc->modelname, sizeof(gfc->modelname), "%s", hdr.modelname);
+  snprintf(gfc->tide_system, sizeof(gfc->tide_system), "%s", hdr.tide_system);
+
+  nlm = potsynth_nlm(gfc->lmin, gfc->lmax, gfc->mmax);
+  gfc->coef = calloc(nlm, sizeof(double));
+  seen = calloc(nlm, 1);
+  if (gfc->coef == NULL || seen == NULL)
+    {
+      free(seen);
+      return potsynth_message(msg, nmsg, POTSYNTH_ENOMEM, "unable to allocate gfc coefficients");
+    }
+
+  status = gfc_read_coef(fp, filename, &hdr, gfc, seen, &lineno, &lseen, msg, nmsg);
+  free(seen);
+
+  if (status)
+    return status;
+  else if (lseen < (long) gfc->lmax)
+    return potsynth_message(msg, nmsg, POTSYNTH_EFILE,
+                            "%s: no coefficient of degree %zu or above (largest degree found: %ld): "
+                            "the file is incomplete, or its max_degree is wrong", filename, gfc->lmax, lseen);
+
+  return POTSYNTH_SUCCESS;
+}
+
+/*
+gfc_read_header()
+  Read the header of a gfc file, up to its end_of_head line
+
+Inputs: hdr    - (output) values of the header
+        lineno - (input/output) line number
+        (the other arguments as gfc_read())
+
+Return: success or error
+*/
+
+static int
+gfc_read_header(FILE * fp, const char * filename, gfc_header * hdr, size_t * lineno,
+                char * msg, const size_t nmsg)
+{
+  static const gfc_header empty = { -1.0, -1.0, -1, 0, "", "unknown" };
+  char line[POTSYNTH_GFC_LINE], tok[POTSYNTH_GFC_TOKEN], val[POTSYNTH_GFC_TOKEN];
+  const char * hdr_err = NULL; /* first error of the header, reported when it has been read */
+  size_t hdr_errline = 0;
+  int end_of_head = 0, status;
+
+  *hdr = empty;
+
+  while ((status = potsynth_read_line(fp, line, sizeof(line), 0, lineno)) == 0)
+    {
+      const char * p = potsynth_token(line, tok, sizeof(tok));
       const char * err = NULL;
 
       if (gfc_strieq(tok, "end_of_head"))
@@ -107,16 +221,12 @@ potsynth_gfc_read(const char * filename, const size_t lmax)
         {
           /* the header proper starts here: forget what the free text before it gave,
            * where a line may begin with a keyword by chance */
-          GM = a = -1.0;
-          max_degree = -1;
-          unnormalized = 0;
-          modelname[0] = '\0';
-          snprintf(tide_system, sizeof(tide_system), "unknown");
+          *hdr = empty;
           hdr_err = NULL;
           continue;
         }
 
-      gfc_token(p, val);
+      potsynth_token(p, val, sizeof(val));
 
       if (gfc_strieq(tok, "product_type"))
         {
@@ -125,120 +235,82 @@ potsynth_gfc_read(const char * filename, const size_t lmax)
         }
       else if (gfc_strieq(tok, "modelname"))
         {
-          snprintf(modelname, sizeof(modelname), "%.127s", val);
+          snprintf(hdr->modelname, sizeof(hdr->modelname), "%.127s", val);
         }
       else if (gfc_strieq(tok, "earth_gravity_constant"))
         {
-          if (potsynth_parse_double(val, &GM) || !(GM > 0.0) || !isfinite(GM))
+          if (potsynth_parse_double(val, &(hdr->GM)) || !(hdr->GM > 0.0) || !isfinite(hdr->GM))
             err = "invalid earth_gravity_constant";
         }
       else if (gfc_strieq(tok, "radius"))
         {
-          if (potsynth_parse_double(val, &a) || !(a > 0.0) || !isfinite(a))
+          if (potsynth_parse_double(val, &(hdr->a)) || !(hdr->a > 0.0) || !isfinite(hdr->a))
             err = "invalid radius";
         }
       else if (gfc_strieq(tok, "max_degree"))
         {
-          char * end;
-
-          max_degree = strtol(val, &end, 10);
-          if (*val == '\0' || *end != '\0' || max_degree < 0)
+          if (potsynth_parse_long(val, &(hdr->max_degree)) || hdr->max_degree < 0)
             err = "invalid max_degree";
         }
       else if (gfc_strieq(tok, "norm"))
         {
           if (gfc_strieq(val, "unnormalized"))
-            unnormalized = 1;
+            hdr->unnormalized = 1;
           else if (!gfc_strieq(val, "fully_normalized"))
             err = "norm must be fully_normalized or unnormalized";
         }
       else if (gfc_strieq(tok, "tide_system"))
         {
-          snprintf(tide_system, sizeof(tide_system), "%.63s", val);
+          snprintf(hdr->tide_system, sizeof(hdr->tide_system), "%.63s", val);
         }
 
       /* reported after the header is read: a begin_of_head line cancels it */
       if (err != NULL && hdr_err == NULL)
         {
           hdr_err = err;
-          hdr_errline = lineno;
+          hdr_errline = *lineno;
         }
     }
 
   if (status > 0 || !end_of_head)
-    {
-      fclose(fp);
-      snprintf(msg, sizeof(msg), "%s: %s", filename,
-               (status > 0) ? "line too long in header" : "end_of_head not found");
-      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
-    }
+    return potsynth_message(msg, nmsg, POTSYNTH_EFILE, "%s: %s", filename,
+                            (status > 0) ? "line too long in header" : "end_of_head not found");
   else if (hdr_err != NULL)
-    {
-      fclose(fp);
-      snprintf(msg, sizeof(msg), "%s:%zu: %s", filename, hdr_errline, hdr_err);
-      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
-    }
-  else if (GM < 0.0 || a < 0.0 || max_degree < 0)
-    {
-      fclose(fp);
-      snprintf(msg, sizeof(msg), "%s: header lacks earth_gravity_constant, radius or max_degree",
-               filename);
-      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
-    }
-  else if (lmax > (size_t) max_degree)
-    {
-      /* compared as size_t: long is 32 bits on Windows */
-      fclose(fp);
-      snprintf(msg, sizeof(msg), "%s: requested lmax = %zu exceeds max_degree = %ld",
-               filename, lmax, max_degree);
-      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EINVAL);
-    }
-  else if (lmax == 0 && max_degree > POTSYNTH_LMAX)
-    {
-      fclose(fp);
-      snprintf(msg, sizeof(msg), "%s: max_degree = %ld exceeds POTSYNTH_LMAX; give a smaller lmax",
-               filename, max_degree);
-      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EUNSUP);
-    }
-  else if (lmax > POTSYNTH_LMAX)
-    {
-      fclose(fp);
-      POTSYNTH_ERROR_NULL ("lmax exceeds POTSYNTH_LMAX", POTSYNTH_EUNSUP);
-    }
+    return potsynth_message(msg, nmsg, POTSYNTH_EFILE, "%s:%zu: %s", filename, hdr_errline, hdr_err);
+  else if (hdr->GM < 0.0 || hdr->a < 0.0 || hdr->max_degree < 0)
+    return potsynth_message(msg, nmsg, POTSYNTH_EFILE,
+                            "%s: header lacks earth_gravity_constant, radius or max_degree", filename);
 
-  gfc = calloc(1, sizeof(potsynth_gfc));
-  if (gfc == NULL)
-    {
-      fclose(fp);
-      POTSYNTH_ERROR_NULL ("unable to allocate gfc model", POTSYNTH_ENOMEM);
-    }
+  return POTSYNTH_SUCCESS;
+}
 
-  gfc->lmin = 0;
-  gfc->lmax = (lmax > 0) ? lmax : (size_t) max_degree;
-  gfc->mmax = gfc->lmax;
-  gfc->GM = GM;
-  gfc->a = a;
-  snprintf(gfc->modelname, sizeof(gfc->modelname), "%s", modelname);
-  snprintf(gfc->tide_system, sizeof(gfc->tide_system), "%s", tide_system);
+/*
+gfc_read_coef()
+  Read the coefficient lines of a gfc file, "gfc l m C S", to the end of the file
 
-  nlm = potsynth_nlm(gfc->lmin, gfc->lmax, gfc->mmax);
-  gfc->coef = calloc(nlm, sizeof(double));
-  seen = calloc(nlm, 1);
-  if (gfc->coef == NULL || seen == NULL)
-    {
-      fclose(fp);
-      free(seen);
-      potsynth_gfc_free(gfc);
-      POTSYNTH_ERROR_NULL ("unable to allocate gfc coefficients", POTSYNTH_ENOMEM);
-    }
+Inputs: hdr    - values of the header
+        gfc    - model; coefficients above gfc->lmax are skipped
+        seen   - 1 for the coefficients read, length nlm, zero on input
+        lineno - (input/output) line number
+        lseen  - (output) largest degree of a coefficient line, or -1
+        (the other arguments as gfc_read())
 
-  /* coefficient lines */
-  while ((status = gfc_read_line(fp, line, &lineno)) == 0)
+Return: success or error
+*/
+
+static int
+gfc_read_coef(FILE * fp, const char * filename, const gfc_header * hdr, potsynth_gfc * gfc,
+              unsigned char * seen, size_t * lineno, long * lseen, char * msg, const size_t nmsg)
+{
+  char line[POTSYNTH_GFC_LINE], tok[POTSYNTH_GFC_TOKEN];
+  char tl[POTSYNTH_GFC_TOKEN], tm[POTSYNTH_GFC_TOKEN], tc[POTSYNTH_GFC_TOKEN], ts[POTSYNTH_GFC_TOKEN];
+  int status;
+
+  while ((status = potsynth_read_line(fp, line, sizeof(line), 0, lineno)) == 0)
     {
-      const char * p = gfc_token(line, tok);
+      const char * p = potsynth_token(line, tok, sizeof(tok));
       const char * err = NULL;
-      char tl[POTSYNTH_GFC_TOKEN], tm[POTSYNTH_GFC_TOKEN], tc[POTSYNTH_GFC_TOKEN], ts[POTSYNTH_GFC_TOKEN];
-      double C, S;
+      double C = 0.0, S = 0.0;
       long l = -1, m = -1;
       int unsup = 0;
 
@@ -254,33 +326,28 @@ potsynth_gfc_read(const char * filename, const size_t lmax)
         }
       else
         {
-          char * end1, * end2;
+          p = potsynth_token(p, tl, sizeof(tl));
+          p = potsynth_token(p, tm, sizeof(tm));
+          p = potsynth_token(p, tc, sizeof(tc));
+          potsynth_token(p, ts, sizeof(ts));
 
-          p = gfc_token(p, tl);
-          p = gfc_token(p, tm);
-          p = gfc_token(p, tc);
-          gfc_token(p, ts);
-
-          l = strtol(tl, &end1, 10);
-          m = strtol(tm, &end2, 10);
-
-          if (*tl == '\0' || *end1 != '\0' || *tm == '\0' || *end2 != '\0')
+          if (potsynth_parse_long(tl, &l) || potsynth_parse_long(tm, &m))
             err = "expected 'gfc l m C S'";
           else if (potsynth_parse_double(tc, &C) || potsynth_parse_double(ts, &S) ||
                    !isfinite(C) || !isfinite(S))
             err = "invalid coefficient";
-          else if (l < 0 || l > max_degree || m < 0 || m > l)
+          else if (l < 0 || l > hdr->max_degree || m < 0 || m > l)
             err = "degree/order outside 0 <= m <= l <= max_degree";
         }
 
-      if (err == NULL && l > lseen)
-        lseen = l;
+      if (err == NULL && l > *lseen)
+        *lseen = l;
 
       if (err == NULL && l <= (long) gfc->lmax)
         {
           const size_t ip = potsynth_idx(l, m, 0L, (long) gfc->mmax);
           const size_t im = potsynth_idx(l, -m, 0L, (long) gfc->mmax);
-          const double f = unnormalized ? gfc_unnorm_factor((size_t) l, (size_t) m) : 1.0;
+          const double f = hdr->unnormalized ? gfc_unnorm_factor((size_t) l, (size_t) m) : 1.0;
 
           if (seen[ip])
             {
@@ -300,42 +367,17 @@ potsynth_gfc_read(const char * filename, const size_t lmax)
         }
 
       if (err != NULL)
-        {
-          fclose(fp);
-          free(seen);
-          potsynth_gfc_free(gfc);
-          snprintf(msg, sizeof(msg), "%s:%zu: %s", filename, lineno, err);
-          POTSYNTH_ERROR_NULL (msg, unsup ? POTSYNTH_EUNSUP : POTSYNTH_EFILE);
-        }
+        return potsynth_message(msg, nmsg, unsup ? POTSYNTH_EUNSUP : POTSYNTH_EFILE, "%s:%zu: %s",
+                                filename, *lineno, err);
     }
 
-  rderr = ferror(fp); /* the loop ends at the end of the file or at a read error */
-  fclose(fp);
-  free(seen);
-
+  /* the loop ends at the end of the file, at a line that is too long or at a read error */
   if (status > 0)
-    {
-      potsynth_gfc_free(gfc);
-      snprintf(msg, sizeof(msg), "%s:%zu: line too long", filename, lineno);
-      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
-    }
-  else if (rderr)
-    {
-      potsynth_gfc_free(gfc);
-      snprintf(msg, sizeof(msg), "%s: read error after line %zu", filename, lineno);
-      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
-    }
-  else if (lseen < (long) gfc->lmax)
-    {
-      const size_t want = gfc->lmax;
+    return potsynth_message(msg, nmsg, POTSYNTH_EFILE, "%s:%zu: line too long", filename, *lineno);
+  else if (ferror(fp))
+    return potsynth_message(msg, nmsg, POTSYNTH_EFILE, "%s: read error after line %zu", filename, *lineno);
 
-      potsynth_gfc_free(gfc);
-      snprintf(msg, sizeof(msg), "%s: no coefficient of degree %zu or above (largest degree found: %ld): "
-               "the file is incomplete, or its max_degree is wrong", filename, want, lseen);
-      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
-    }
-
-  return gfc;
+  return POTSYNTH_SUCCESS;
 }
 
 void
@@ -344,9 +386,7 @@ potsynth_gfc_free(potsynth_gfc * gfc)
   if (gfc == NULL)
     return; /* as free(NULL) */
 
-  if (gfc->coef)
-    free(gfc->coef);
-
+  free(gfc->coef);
   free(gfc);
 }
 
@@ -384,74 +424,6 @@ potsynth_grav_alloc_gfc(const char * filename, const size_t lmax, const double r
   potsynth_gfc_free(gfc);
 
   return w;
-}
-
-/*
-gfc_read_line()
-  Read the next line which is not blank
-
-Inputs: fp     - file pointer
-        line   - (output) line, length POTSYNTH_GFC_LINE
-        lineno - (input/output) line number of the line read
-
-Return: 0 on success, -1 at end of file, 1 if a line is too long
-*/
-
-static int
-gfc_read_line(FILE * fp, char * line, size_t * lineno)
-{
-  while (fgets(line, POTSYNTH_GFC_LINE, fp) != NULL)
-    {
-      const size_t len = strlen(line);
-      const char * p = line;
-
-      ++(*lineno);
-
-      if (len == POTSYNTH_GFC_LINE - 1 && line[len - 1] != '\n' && !feof(fp))
-        return 1;
-
-      while (*p && isspace((unsigned char) *p))
-        ++p;
-
-      if (*p == '\0')
-        continue;
-
-      return 0;
-    }
-
-  return -1;
-}
-
-/*
-gfc_token()
-  Extract the next whitespace-separated token
-
-Inputs: p   - position in line
-        tok - (output) token, length POTSYNTH_GFC_TOKEN, truncated if longer;
-              empty at end of line
-
-Return: position after the token
-*/
-
-static const char *
-gfc_token(const char * p, char * tok)
-{
-  size_t n = 0;
-
-  while (*p && isspace((unsigned char) *p))
-    ++p;
-
-  while (*p && !isspace((unsigned char) *p))
-    {
-      if (n < POTSYNTH_GFC_TOKEN - 1)
-        tok[n++] = *p;
-
-      ++p;
-    }
-
-  tok[n] = '\0';
-
-  return p;
 }
 
 /* case-insensitive string equality */

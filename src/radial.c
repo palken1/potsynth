@@ -51,6 +51,10 @@
  * floor is then within 10% of that part (radial_select()) */
 #define RADIAL_FLOOR_MARGIN 0.1
 
+/* Chebyshev coefficients of a power of u / u1 below this are dropped (they are positive
+ * and decrease; near the smallest double their products would lose their accuracy) */
+#define RADIAL_TINY 1.0e-290
+
 /* temporary arrays of the radial set-up */
 typedef struct
 {
@@ -273,12 +277,8 @@ potsynth_radial_free(potsynth_radial_workspace * w)
   if (w == NULL)
     return; /* as free(NULL) */
 
-  if (w->basis)
-    potsynth_aligned_free(w->basis);
-
-  if (w->beta)
-    potsynth_aligned_free(w->beta);
-
+  potsynth_aligned_free(w->basis);
+  potsynth_aligned_free(w->beta);
   free(w);
 }
 
@@ -391,7 +391,7 @@ radial_degree(const double uc, const double ud, const double u1, const size_t lm
       for (k = 2; k <= kmax + 1; ++k)
         b[k] = A * a[k] + 0.5 * D * (a[k - 1] + a[k + 1]);
       ++kmax;
-      while (kmax > 0 && b[kmax] < 1.0e-290)
+      while (kmax > 0 && b[kmax] < RADIAL_TINY)
         b[kmax--] = 0.0;
       memcpy(a, b, (nmax + 3) * sizeof(double));
       u1n *= u1;
@@ -426,6 +426,150 @@ radial_degree(const double uc, const double ud, const double u1, const size_t lm
   free(tail);
 
   return POTSYNTH_SUCCESS;
+}
+
+/*
+potsynth_dd_qr()
+  Triangular factor of a matrix by Householder reflections, in double-double:
+X = Q R with Q orthogonal (not formed)
+
+Inputs: N - number of rows
+        P - number of columns
+        X - matrix, column j at X + j*N; overwritten
+        R - (output) R[j*P + k], k <= j, column j of the factor; zero on input.
+            With fewer rows than columns (N < P), the columns of X themselves
+
+Notes:
+1) Not static, so that tests/test_svd.c can test it on its own
+*/
+
+void
+potsynth_dd_qr(const size_t N, const size_t P, dd * X, dd * R)
+{
+  size_t i, j, k;
+
+  if (N < P)
+    {
+      for (j = 0; j < P; ++j)
+        for (i = 0; i < N; ++i)
+          R[j * P + i] = X[j * N + i];
+    }
+  for (k = 0; k < P && N >= P; ++k)
+    {
+      dd * xk = X + k * N, nrm2 = dd_set(0.0), alpha, vtv;
+
+      for (i = k; i < N; ++i)
+        nrm2 = dd_add(nrm2, dd_mul(xk[i], xk[i]));
+      if (!(nrm2.h > 0.0))
+        {
+          /* nothing to reflect: row k of R is row k of X as it is */
+          for (j = k + 1; j < P; ++j)
+            R[j * P + k] = X[j * N + k];
+          continue;
+        }
+
+      alpha = dd_sqrt(nrm2);
+      if (xk[k].h > 0.0)
+        alpha = dd_neg(alpha);
+      vtv = dd_mul_d(dd_sub(nrm2, dd_mul(alpha, xk[k])), 2.0);
+      xk[k] = dd_sub(xk[k], alpha);
+      R[k * P + k] = alpha;
+
+      for (j = k + 1; j < P; ++j)
+        {
+          dd * xj = X + j * N, s = dd_set(0.0), fac;
+
+          for (i = k; i < N; ++i)
+            s = dd_add(s, dd_mul(xk[i], xj[i]));
+          fac = dd_neg(dd_div(dd_mul_d(s, 2.0), vtv));
+          for (i = k; i < N; ++i)
+            xj[i] = dd_add(xj[i], dd_mul(fac, xk[i]));
+          R[j * P + k] = xj[k];
+        }
+    }
+}
+
+/*
+potsynth_dd_jacobi()
+  Singular vectors by one-sided Jacobi, in double-double: the vectors
+R + p*P, p < P, are rotated against each other until they are orthogonal. They are
+then U diag(sv), and V holds the rotations: (new R) = V (old R), with V[p*P + q]
+
+Inputs: P - number and length of the vectors
+        R - (input/output) vectors
+        V - (output) rotations; zero on input
+
+Return: number of sweeps over all pairs; POTSYNTH_DD_SWEEPS if they ran out before
+        every pair was orthogonal (the vectors are then still U diag(sv) V^T of the
+        input to the accuracy reached, and the bound of the radial basis is computed
+        from what was reached)
+*/
+
+size_t
+potsynth_dd_jacobi(const size_t P, dd * R, dd * V)
+{
+  double scale2 = 0.0;
+  size_t sweep, p, q, i, j;
+
+  for (j = 0; j < P; ++j)
+    {
+      double s2 = 0.0;
+
+      V[j * P + j] = dd_set(1.0);
+      for (i = 0; i < P; ++i)
+        s2 += R[j * P + i].h * R[j * P + i].h;
+      scale2 = fmax(scale2, s2);
+    }
+
+  for (sweep = 0; sweep < POTSYNTH_DD_SWEEPS; ++sweep)
+    {
+      int rotated = 0;
+
+      for (p = 0; p + 1 < P; ++p)
+        {
+          for (q = p + 1; q < P; ++q)
+            {
+              dd * rp = R + p * P, * rq = R + q * P, * vp = V + p * P, * vq = V + q * P;
+              dd al = dd_set(0.0), be = dd_set(0.0), ga = dd_set(0.0), zeta, t, cs, sn;
+
+              for (i = 0; i < P; ++i)
+                {
+                  al = dd_add(al, dd_mul(rp[i], rp[i]));
+                  be = dd_add(be, dd_mul(rq[i], rq[i]));
+                  ga = dd_add(ga, dd_mul(rp[i], rq[i]));
+                }
+
+              /* two columns at the rounding level of the largest one are not rotated
+               * against each other, and nor are two columns that are orthogonal to the
+               * rounding of double-double */
+              if ((al.h < 1.0e-60 * scale2 && be.h < 1.0e-60 * scale2) || ga.h == 0.0 ||
+                  fabs(ga.h) <= 1.0e-30 * sqrt(al.h) * sqrt(be.h))
+                continue;
+
+              rotated = 1;
+              zeta = dd_div(dd_sub(be, al), dd_mul_d(ga, 2.0));
+              t = dd_add((zeta.h < 0.0) ? dd_neg(zeta) : zeta, dd_sqrt(dd_add(dd_set(1.0), dd_mul(zeta, zeta))));
+              t = dd_div(dd_set((zeta.h < 0.0) ? -1.0 : 1.0), t);
+              cs = dd_div(dd_set(1.0), dd_sqrt(dd_add(dd_set(1.0), dd_mul(t, t))));
+              sn = dd_mul(cs, t);
+
+              for (i = 0; i < P; ++i)
+                {
+                  const dd ra = rp[i], rb = rq[i], va = vp[i], vb = vq[i];
+
+                  rp[i] = dd_sub(dd_mul(cs, ra), dd_mul(sn, rb));
+                  rq[i] = dd_add(dd_mul(sn, ra), dd_mul(cs, rb));
+                  vp[i] = dd_sub(dd_mul(cs, va), dd_mul(sn, vb));
+                  vq[i] = dd_add(dd_mul(sn, va), dd_mul(cs, vb));
+                }
+            }
+        }
+
+      if (!rotated)
+        break;
+    }
+
+  return sweep;
 }
 
 /*
@@ -530,110 +674,11 @@ radial_basis(const double uc, const double ud, const double u1, const size_t lmi
         }
     }
 
-  /* Householder QR: R[j*P + k], k <= j (fewer rows than columns: the rows themselves) */
-  if (N < P)
-    {
-      for (j = 0; j < P; ++j)
-        for (i = 0; i < N; ++i)
-          R[j * P + i] = X[j * N + i];
-    }
-  for (k = 0; k < P && N >= P; ++k)
-    {
-      dd * xk = X + k * N, nrm2 = dd_set(0.0), alpha, vtv;
-
-      for (i = k; i < N; ++i)
-        nrm2 = dd_add(nrm2, dd_mul(xk[i], xk[i]));
-      if (!(nrm2.h > 0.0))
-        {
-          /* nothing to reflect: row k of R is row k of X as it is */
-          for (j = k + 1; j < P; ++j)
-            R[j * P + k] = X[j * N + k];
-          continue;
-        }
-
-      alpha = dd_sqrt(nrm2);
-      if (xk[k].h > 0.0)
-        alpha = dd_neg(alpha);
-      vtv = dd_mul_d(dd_sub(nrm2, dd_mul(alpha, xk[k])), 2.0);
-      xk[k] = dd_sub(xk[k], alpha);
-      R[k * P + k] = alpha;
-
-      for (j = k + 1; j < P; ++j)
-        {
-          dd * xj = X + j * N, s = dd_set(0.0), fac;
-
-          for (i = k; i < N; ++i)
-            s = dd_add(s, dd_mul(xk[i], xj[i]));
-          fac = dd_neg(dd_div(dd_mul_d(s, 2.0), vtv));
-          for (i = k; i < N; ++i)
-            xj[i] = dd_add(xj[i], dd_mul(fac, xk[i]));
-          R[j * P + k] = xj[k];
-        }
-    }
-
-  /* one-sided Jacobi on R: R V = U diag(sv) */
-  {
-    double scale2 = 0.0;
-    size_t sweep, p, q;
-
-    for (j = 0; j < P; ++j)
-      {
-        double s2 = 0.0;
-
-        V[j * P + j] = dd_set(1.0);
-        for (i = 0; i < P; ++i)
-          s2 += R[j * P + i].h * R[j * P + i].h;
-        scale2 = fmax(scale2, s2);
-      }
-
-    for (sweep = 0; sweep < 100; ++sweep)
-      {
-        int rotated = 0;
-
-        for (p = 0; p + 1 < P; ++p)
-          {
-            for (q = p + 1; q < P; ++q)
-              {
-                dd * rp = R + p * P, * rq = R + q * P, * vp = V + p * P, * vq = V + q * P;
-                dd al = dd_set(0.0), be = dd_set(0.0), ga = dd_set(0.0), zeta, t, cs, sn;
-
-                for (i = 0; i < P; ++i)
-                  {
-                    al = dd_add(al, dd_mul(rp[i], rp[i]));
-                    be = dd_add(be, dd_mul(rq[i], rq[i]));
-                    ga = dd_add(ga, dd_mul(rp[i], rq[i]));
-                  }
-
-                /* two columns at the rounding level of the largest one are not rotated
-                 * against each other, and nor are two columns that are orthogonal to the
-                 * rounding of double-double */
-                if ((al.h < 1.0e-60 * scale2 && be.h < 1.0e-60 * scale2) || ga.h == 0.0 ||
-                    fabs(ga.h) <= 1.0e-30 * sqrt(al.h) * sqrt(be.h))
-                  continue;
-
-                rotated = 1;
-                zeta = dd_div(dd_sub(be, al), dd_mul_d(ga, 2.0));
-                t = dd_add((zeta.h < 0.0) ? dd_neg(zeta) : zeta, dd_sqrt(dd_add(dd_set(1.0), dd_mul(zeta, zeta))));
-                t = dd_div(dd_set((zeta.h < 0.0) ? -1.0 : 1.0), t);
-                cs = dd_div(dd_set(1.0), dd_sqrt(dd_add(dd_set(1.0), dd_mul(t, t))));
-                sn = dd_mul(cs, t);
-
-                for (i = 0; i < P; ++i)
-                  {
-                    const dd ra = rp[i], rb = rq[i], va = vp[i], vb = vq[i];
-
-                    rp[i] = dd_sub(dd_mul(cs, ra), dd_mul(sn, rb));
-                    rq[i] = dd_add(dd_mul(sn, ra), dd_mul(cs, rb));
-                    vp[i] = dd_sub(dd_mul(cs, va), dd_mul(sn, vb));
-                    vq[i] = dd_add(dd_mul(sn, va), dd_mul(cs, vb));
-                  }
-              }
-          }
-
-        if (!rotated)
-          break;
-      }
-  }
+  /* X = Q R, and the singular vectors of R by one-sided Jacobi: R V = U diag(sv). If its
+   * sweeps ran out, the basis is what was reached, and the bounds of the ranks, which are
+   * computed from the basis itself (radial_bounds()), are those of that basis */
+  potsynth_dd_qr(N, P, X, R);
+  potsynth_dd_jacobi(P, R, V);
 
   /* decreasing singular values, b_i(u1) >= 0 (node 0 is u1) */
   for (j = 0; j < P; ++j)

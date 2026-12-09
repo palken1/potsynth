@@ -135,18 +135,10 @@ potsynth_alf_free(potsynth_alf_workspace * w)
   if (w == NULL)
     return; /* as free(NULL) */
 
-  if (w->ab)
-    potsynth_aligned_free(w->ab);
-
-  if (w->cl)
-    potsynth_aligned_free(w->cl);
-
-  if (w->qmm)
-    potsynth_aligned_free(w->qmm);
-
-  if (w->scale)
-    free(w->scale);
-
+  potsynth_aligned_free(w->ab);
+  potsynth_aligned_free(w->cl);
+  potsynth_aligned_free(w->qmm);
+  free(w->scale);
   free(w);
 }
 
@@ -282,7 +274,7 @@ the same for one or two blocks
 
 static inline void
 alf_accum_blocks(const size_t nblk, const size_t nn, const size_t npair, const double * restrict W,
-                 const size_t ldw, const unsigned char * src, const size_t * n0,
+                 const size_t ldw, const int * src, const size_t * n0,
                  const double * restrict Q, const double * restrict E, const double * restrict G,
                  const size_t bs, double * restrict acc)
 {
@@ -362,7 +354,7 @@ nblk is (ALF_FMA)
 
 static inline void
 alf_accum_blocks(const size_t nblk, const size_t nn, const size_t npair, const double * restrict W,
-                 const size_t ldw, const unsigned char * src, const size_t * n0,
+                 const size_t ldw, const int * src, const size_t * n0,
                  const double * restrict Q, const double * restrict E, const double * restrict G,
                  const size_t bs, double * restrict acc)
 {
@@ -483,7 +475,7 @@ The sums are bit for bit the same for one or two blocks
 
 void
 potsynth_alf_accum(const size_t nblk, const size_t nn, const size_t npair, const double * restrict W,
-                   const size_t ldw, const unsigned char * src, const size_t * n0,
+                   const size_t ldw, const int * src, const size_t * n0,
                    const double * restrict Q, const double * restrict E, const double * restrict G,
                    const size_t bs, double * restrict acc)
 {
@@ -491,92 +483,4 @@ potsynth_alf_accum(const size_t nblk, const size_t nn, const size_t npair, const
     alf_accum_blocks(2, nn, npair, W, ldw, src, n0, Q, E, G, bs, acc);
   else
     alf_accum_blocks(1, nn, npair, W, ldw, src, n0, Q, E, G, bs, acc);
-}
-
-/*
-potsynth_op_nterm()
-  Number of terms of a functional with a given theta operator
-*/
-
-size_t
-potsynth_op_nterm(const int op)
-{
-  if (op == POTSYNTH_THETA_S2A)
-    return 3;
-  else if (op == POTSYNTH_THETA_S2B)
-    return 2;
-  else
-    return 1;
-}
-
-/*
-potsynth_op_term()
-  Column and post-factor of term sub of a functional with a given theta operator
-
-Inputs: op   - theta operator
-        sub  - term number, < potsynth_op_nterm(op)
-        col  - (output) POTSYNTH_COL_xxx
-        post - (output) POTSYNTH_POST_xxx
-*/
-
-void
-potsynth_op_term(const int op, const size_t sub, int * col, int * post)
-{
-  switch (op)
-    {
-      case POTSYNTH_THETA_P:
-        *col = POTSYNTH_COL_Q;
-        *post = POTSYNTH_POST_SM;
-        break;
-
-      case POTSYNTH_THETA_PSIN:
-        *col = POTSYNTH_COL_Q;
-        *post = POTSYNTH_POST_SM1;
-        break;
-
-      case POTSYNTH_THETA_DP:
-        *col = POTSYNTH_COL_E;
-        *post = POTSYNTH_POST_SM1;
-        break;
-
-      case POTSYNTH_THETA_S2A:
-        /* 2m(m-1) s^(m-2) Q + (2m - l(l+1)) s^m Q - 2 x s^m G */
-        *col = (sub == 2) ? POTSYNTH_COL_G : POTSYNTH_COL_Q;
-        *post = (sub == 0) ? POTSYNTH_POST_SM2 : (sub == 1) ? POTSYNTH_POST_SM : POTSYNTH_POST_XSM;
-        break;
-
-      default: /* POTSYNTH_THETA_S2B */
-        /* (m-1) x s^(m-2) Q + s^m G */
-        *col = (sub == 0) ? POTSYNTH_COL_Q : POTSYNTH_COL_G;
-        *post = (sub == 0) ? POTSYNTH_POST_XSM2 : POTSYNTH_POST_SM;
-        break;
-    }
-}
-
-/*
-potsynth_op_factor()
-  Factor multiplying the weights of term sub at degree l and order m
-*/
-
-double
-potsynth_op_factor(const int op, const size_t sub, const size_t l, const size_t m)
-{
-  const double dl = (double) l;
-  const double dm = (double) m;
-
-  if (op == POTSYNTH_THETA_S2A)
-    {
-      if (sub == 0)
-        return 2.0 * dm * (dm - 1.0);
-      else if (sub == 1)
-        return 2.0 * dm - dl * (dl + 1.0);
-      else
-        return -2.0;
-    }
-  else if (op == POTSYNTH_THETA_S2B)
-    {
-      return (sub == 0) ? dm - 1.0 : 1.0;
-    }
-
-  return 1.0;
 }

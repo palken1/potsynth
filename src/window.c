@@ -104,6 +104,10 @@ the table's width.
 #define WINDOW_PEAK 0.5
 #define WINDOW_NALIAS 2       /* aliases j = +-1, +-2: phi_hat decays fast beyond */
 #define WINDOW_NU 9           /* Chebyshev points of the shell */
+#define GL_ITER 100           /* most Newton steps for a Gauss-Legendre node (it takes about 5) */
+/* Gauss-Legendre nodes for the transform of a window of width w: the integrand is entire
+ * and oscillates up to about w/2 times, so that this many resolve it to rounding */
+#define WINDOW_NQUAD(w) (8 * (size_t) (w) + 100)
 
 int
 potsynth_window_choose_shell(const double eps, const double sigma, const size_t L, const size_t nf,
@@ -204,7 +208,7 @@ potsynth_gauss_legendre(const size_t n, double * x, double * w)
       double z = cos(M_PI * (i + 0.75) / (n + 0.5));
       double p0, p1, dp;
 
-      for (iter = 0; iter < 100; ++iter)
+      for (iter = 0; iter < GL_ITER; ++iter)
         {
           double dz;
 
@@ -272,7 +276,7 @@ is entire, so Gauss-Legendre in t converges exponentially
 int
 potsynth_window_ft(const size_t nk, const int w, const double beta, const double h, double * out)
 {
-  const size_t nq = 8 * (size_t) w + 100;
+  const size_t nq = WINDOW_NQUAD (w);
   const double alpha = 0.5 * w * h;
   double * zq = malloc(nq * sizeof(double));
   double * wq = malloc(nq * sizeof(double));

@@ -20,6 +20,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(POTSYNTH_SOURCES
   ${PROJECT_SOURCE_DIR}/src/alf.c
+  ${PROJECT_SOURCE_DIR}/src/check.c
+  ${PROJECT_SOURCE_DIR}/src/components.c
   ${PROJECT_SOURCE_DIR}/src/direct.c
   ${PROJECT_SOURCE_DIR}/src/error.c
   ${PROJECT_SOURCE_DIR}/src/eval.c
@@ -30,9 +32,12 @@ set(POTSYNTH_SOURCES
   ${PROJECT_SOURCE_DIR}/src/grav.c
   ${PROJECT_SOURCE_DIR}/src/io.c
   ${PROJECT_SOURCE_DIR}/src/mag.c
+  ${PROJECT_SOURCE_DIR}/src/ops.c
   ${PROJECT_SOURCE_DIR}/src/radial.c
   ${PROJECT_SOURCE_DIR}/src/setup.c
   ${PROJECT_SOURCE_DIR}/src/shc.c
+  ${PROJECT_SOURCE_DIR}/src/tensor.c
+  ${PROJECT_SOURCE_DIR}/src/text.c
   ${PROJECT_SOURCE_DIR}/src/util.c
   ${PROJECT_SOURCE_DIR}/src/vsh.c
   ${PROJECT_SOURCE_DIR}/src/window.c

@@ -150,14 +150,15 @@ Tests
    the same style as GSL's tests, it prints only failures; set
    ``POTSYNTH_TEST_VERBOSE=1`` to see every check. It includes:
 
-   ``test_util.c``, ``test_quad.c``, ``test_fft.c``, ``test_dd.c``, ``test_radial.c``, ``test_alf.c``
+   ``test_util.c``, ``test_quad.c``, ``test_fft.c``, ``test_dd.c``, ``test_svd.c``, ``test_radial.c``, ``test_alf.c``
       Unit tests of the internal components, each checked against an independent
       reference (long double, brute force, or analytic identities):
 
       - scaled powers, :math:`\cos m\phi` and :math:`\sin m\phi`, and FFT lengths;
       - Gauss-Legendre quadrature and the window transform;
       - the FFT conventions;
-      - the Jacobi SVD and the radial basis;
+      - the double-double arithmetic, the triangular factor and Jacobi SVD (on matrices with
+        known singular values), and the radial basis;
       - the Legendre columns at and near the poles, their scaling, and the
         accumulation kernel.
 

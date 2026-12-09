@@ -274,7 +274,7 @@ test_alf_accum(void)
       double * E = malloc(2 * bs * sizeof(double));
       double * acc2 = malloc(8 * npair * NB * sizeof(double));
       double * acc1 = malloc(4 * npair * NB * sizeof(double));
-      unsigned char * src = malloc(npair);
+      int * src = malloc(npair * sizeof(int));
       size_t * n0 = malloc(npair * sizeof(size_t));
       size_t i, k, j, l, h;
 

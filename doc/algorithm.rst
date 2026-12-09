@@ -138,7 +138,7 @@ the size of each degree in the field (see :ref:`radial-weights`), form the matri
 
 .. math::
 
-   X_{j,(p,l)} = \sqrt{c_j}\; w_{p,l}\; u_j^{l+p},
+   X_{(p,l),j} = w_{p,l}\; u_j^{l+p}\, \sqrt{c_j},
 
 where :math:`c_j` are the Lobatto weights: 1/2 at the end points and 1 otherwise.
 
@@ -151,7 +151,7 @@ factors :math:`\sqrt{2l+1}\,W_{q,l}` of the bound of the rank (see :ref:`radial-
 is below half a unit in the last place of the same sum of the functions themselves, for
 every irreducible component: finer sampling cannot be told from the rounding of a double.
 
-The samples are formed, and the SVD :math:`X = U S W^T` computed (Householder QR, then
+The samples are formed, and the SVD :math:`X = U S Z^T` computed (Householder QR, then
 one-sided Jacobi on the triangular factor), in double-double arithmetic, about 31
 digits, and the basis and its coefficients are rounded to double once. Functions with the
 same exponent :math:`l + p` are multiples of one function and enter as one row. The
@@ -163,10 +163,11 @@ irreducible component on its own, between the nodes too, is within
 
 .. math::
 
-   b_i(u_j) = U_{ji}/\sqrt{c_j}, \qquad
-   \beta_{c,i,l} = \sum_j U_{ji}\sqrt{c_j}\, u_j^{l+p_c},
+   b_i(u_j) = Z_{ji}/\sqrt{c_j}, \qquad
+   \beta_{c,i,l} = \sum_j Z_{ji}\sqrt{c_j}\, u_j^{l+p_c},
 
-The second formula is the projection onto the basis in the discrete Chebyshev inner
+with the right singular vectors :math:`Z` (a row of :math:`X` is a function, a column a
+node). The second formula is the projection onto the basis in the discrete Chebyshev inner
 product. Each :math:`b_i` is stored as a Chebyshev series in
 :math:`t = (u-u_c)/u_d \in [-1,1]`, so evaluating all :math:`\rho` radial values at a
 point costs about :math:`\rho K` operations.

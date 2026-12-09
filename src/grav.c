@@ -93,14 +93,13 @@ potsynth_grav_alloc(const size_t lmin, const size_t lmax, const size_t mmax, con
                     const int quantities, const potsynth_parameters * params)
 {
   const size_t L1 = lmax + 1;
-  const size_t nout = potsynth_grav_nout(quantities);
   const int wantT = (quantities & POTSYNTH_GRAV_T) != 0;
-  potsynth_functional func[9];
+  potsynth_functional func[4 + 5]; /* V, g_r, g_theta, g_phi and the tensor */
   potsynth_workspace * w;
-  double * rfac_v, * rfac_r, * rfac_g, * rfac_t;
+  double * rfac, * rfac_v, * rfac_r, * rfac_g;
   size_t c = 0, l;
 
-  if (nout == 0)
+  if (potsynth_grav_nout(quantities) == 0)
     {
       POTSYNTH_ERROR_NULL ("invalid quantities", POTSYNTH_EINVAL);
     }
@@ -117,18 +116,16 @@ potsynth_grav_alloc(const size_t lmin, const size_t lmax, const size_t mmax, con
       POTSYNTH_ERROR_NULL ("lmax exceeds POTSYNTH_LMAX", POTSYNTH_EUNSUP);
     }
 
-  rfac_v = malloc(L1 * sizeof(double));
-  rfac_r = malloc(L1 * sizeof(double));
-  rfac_g = malloc(L1 * sizeof(double));
-  rfac_t = malloc(5 * L1 * sizeof(double));
-  if (!rfac_v || !rfac_r || !rfac_g || !rfac_t)
+  /* factors of the tensor, then of V, g_r and the horizontal components */
+  rfac = malloc(8 * L1 * sizeof(double));
+  if (rfac == NULL)
     {
-      free(rfac_v);
-      free(rfac_r);
-      free(rfac_g);
-      free(rfac_t);
       POTSYNTH_ERROR_NULL ("unable to allocate radial factors", POTSYNTH_ENOMEM);
     }
+
+  rfac_v = rfac + 5 * L1;
+  rfac_r = rfac + 6 * L1;
+  rfac_g = rfac + 7 * L1;
 
   for (l = 0; l <= lmax; ++l)
     {
@@ -137,75 +134,33 @@ potsynth_grav_alloc(const size_t lmin, const size_t lmax, const size_t mmax, con
       rfac_g[l] = GM / (a * a);
     }
 
-  /* V */
   if (quantities & POTSYNTH_GRAV_V)
-    {
-      func[c].rpow = 1;
-      func[c].rfac = rfac_v;
-      func[c].theta = POTSYNTH_THETA_P;
-      func[c].dphi = 0;
-      ++c;
-    }
+    func[c++] = (potsynth_functional) { 1, rfac_v, POTSYNTH_THETA_P, 0 };      /* V */
 
-  /* g_r */
   if (quantities & POTSYNTH_GRAV_GR)
-    {
-      func[c].rpow = 2;
-      func[c].rfac = rfac_r;
-      func[c].theta = POTSYNTH_THETA_P;
-      func[c].dphi = 0;
-      ++c;
-    }
+    func[c++] = (potsynth_functional) { 2, rfac_r, POTSYNTH_THETA_P, 0 };      /* g_r */
 
   if (quantities & POTSYNTH_GRAV_GH)
     {
-      /* g_theta */
-      func[c].rpow = 2;
-      func[c].rfac = rfac_g;
-      func[c].theta = POTSYNTH_THETA_DP;
-      func[c].dphi = 0;
-      ++c;
-
-      /* g_phi */
-      func[c].rpow = 2;
-      func[c].rfac = rfac_g;
-      func[c].theta = POTSYNTH_THETA_PSIN;
-      func[c].dphi = 1;
-      ++c;
+      func[c++] = (potsynth_functional) { 2, rfac_g, POTSYNTH_THETA_DP, 0 };   /* g_theta */
+      func[c++] = (potsynth_functional) { 2, rfac_g, POTSYNTH_THETA_PSIN, 1 }; /* g_phi */
     }
 
   /* T = grad grad V, V = GM/a sum (a/r)^(l+1) ...: scale GM/a^3 */
   if (wantT)
     {
-      potsynth_tensor_functionals(lmax, GM / (a * a * a), func + c, rfac_t);
+      potsynth_tensor_functionals(lmax, GM / (a * a * a), func + c, rfac);
       c += 5;
     }
 
   w = potsynth_alloc(lmin, lmax, mmax, coef, a, rmin, rmax, c, func, params);
 
-  free(rfac_v);
-  free(rfac_r);
-  free(rfac_g);
-  free(rfac_t);
+  free(rfac);
 
-  if (w != NULL && wantT)
+  if (w != NULL && wantT && potsynth_tensor_outputs(w) != POTSYNTH_SUCCESS)
     {
-      const size_t c0 = c - 5; /* first tensor functional = number of V, g outputs */
-      double map[10 * 9] = { 0.0 };
-      size_t k;
-      int status;
-
-      for (k = 0; k < c0; ++k)
-        map[k * c + k] = 1.0;
-
-      potsynth_tensor_map(c, c0, map + c0 * c);
-
-      status = potsynth_set_outputs(w, nout, map);
-      if (status)
-        {
-          potsynth_free(w);
-          return NULL; /* reported by potsynth_set_outputs() */
-        }
+      potsynth_free(w);
+      return NULL; /* reported by potsynth_tensor_outputs() */
     }
 
   return w;

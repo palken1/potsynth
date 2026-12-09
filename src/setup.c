@@ -222,70 +222,344 @@ potsynth_alloc_sets(const size_t lmin, const size_t lmax, const size_t mmax,
 }
 
 /*
-potsynth_have_coef()
-  Check that the coefficients of a model are there: they are freed after a fast
-set-up, so such a workspace cannot be set up again
+setp_check()
+  Check the arguments of potsynth_alloc_setp()
 
-Return: success, or POTSYNTH_EINVAL (reported)
+Inputs: p     - parameters
+        npart - (output) number of terms of all outputs
+        (the other arguments as potsynth_alloc_setp())
+
+Return: success or error (reported)
 */
 
-int
-potsynth_have_coef(const potsynth_workspace * w)
+static int
+setp_check(const size_t lmin, const size_t lmax, const size_t mmax,
+           const size_t nset, const double * const * sets, const double a,
+           const potsynth_radial * radial, const size_t nout, const potsynth_output * out,
+           const potsynth_parameters * params, size_t * npart)
 {
-  if (w->C == NULL || w->S == NULL)
+  const potsynth_parameters p = *params;
+  const size_t nfunc = nout;
+  const size_t nrad = (radial != NULL) ? radial->n : 0;
+  size_t c, t;
+
+  *npart = 0;
+
+  if (lmin > lmax)
     {
-      POTSYNTH_ERROR ("the coefficients of the model were freed after its fast set-up", POTSYNTH_EINVAL);
+      POTSYNTH_ERROR ("lmin must be <= lmax", POTSYNTH_EINVAL);
+    }
+  else if (mmax > lmax)
+    {
+      POTSYNTH_ERROR ("mmax must be <= lmax", POTSYNTH_EINVAL);
+    }
+  else if (lmax > POTSYNTH_LMAX)
+    {
+      POTSYNTH_ERROR ("lmax exceeds POTSYNTH_LMAX", POTSYNTH_EUNSUP);
+    }
+  else if (sets == NULL || out == NULL || nout == 0 || nset == 0)
+    {
+      POTSYNTH_ERROR ("coefficient sets and outputs must be given", POTSYNTH_EINVAL);
+    }
+  else if (radial != NULL && (radial->n == 0 || (radial->f == NULL && radial->n != 1)))
+    {
+      POTSYNTH_ERROR ("radial functions must be given (or one function without radial dependence)",
+                           POTSYNTH_EINVAL);
+    }
+  else if (!(a > 0.0) || !isfinite(a))
+    {
+      POTSYNTH_ERROR ("reference radius must be positive", POTSYNTH_EINVAL);
+    }
+  else if (!(p.eps > 0.0) || !isfinite(p.eps) || !(p.sigma >= 0.0) || (p.sigma > 0.0 && p.sigma < 1.0) ||
+           p.sigma > POTSYNTH_SIGMA_MAX || p.w < 0 || !(p.rank_tol >= 0.0) || p.nthreads < 0)
+    {
+      /* sigma below 1 would put the spectrum beyond the grid rows; the upper limit keeps
+       * the grid size computable (NaN fails the comparisons written with !) */
+      POTSYNTH_ERROR ("invalid parameters (eps, sigma, w, rank_tol or nthreads)", POTSYNTH_EINVAL);
+    }
+  else if (parameters_reserved(&p))
+    {
+      /* or a later version could not give the fields a meaning */
+      POTSYNTH_ERROR ("the reserved fields of the parameters must be zero: start from "
+                           "potsynth_default_parameters()", POTSYNTH_EINVAL);
+    }
+  else if (p.method != POTSYNTH_METHOD_AUTO && p.method != POTSYNTH_METHOD_FAST &&
+           p.method != POTSYNTH_METHOD_DIRECT)
+    {
+      POTSYNTH_ERROR ("invalid method", POTSYNTH_EINVAL);
+    }
+  else if (!(p.theta_min >= 0.0) || !(p.theta_max >= 0.0) || p.theta_max > M_PI ||
+           (p.theta_max > 0.0 && p.theta_min > p.theta_max) || (p.theta_max == 0.0 && p.theta_min > 0.0))
+    {
+      POTSYNTH_ERROR ("colatitude range must satisfy 0 <= theta_min <= theta_max <= pi", POTSYNTH_EINVAL);
+    }
+
+  for (c = 0; c < nfunc; ++c)
+    {
+      if (out[c].nterm == 0 || out[c].term == NULL)
+        {
+          POTSYNTH_ERROR ("each output needs at least one term", POTSYNTH_EINVAL);
+        }
+      else if (radial == NULL && (long) lmin + out[c].rpow < 0)
+        {
+          POTSYNTH_ERROR ("lmin + rpow must be >= 0", POTSYNTH_EINVAL);
+        }
+      else if (out[c].component < 0 || !(out[c].weight >= 0.0) || !isfinite(out[c].weight))
+        {
+          POTSYNTH_ERROR ("component and weight of an output must be >= 0", POTSYNTH_EINVAL);
+        }
+
+      for (t = 0; t < out[c].nterm; ++t)
+        {
+          const potsynth_term * tm = &(out[c].term[t]);
+
+          if (tm->theta < POTSYNTH_THETA_P || tm->theta > POTSYNTH_THETA_S2B)
+            {
+              POTSYNTH_ERROR ("invalid theta operator", POTSYNTH_EINVAL);
+            }
+          else if (tm->dphi != 0 && tm->dphi != 1)
+            {
+              POTSYNTH_ERROR ("dphi must be 0 or 1", POTSYNTH_EINVAL);
+            }
+          else if (tm->set >= nset || tm->set + ((nrad > 0) ? nrad : 1) > nset)
+            {
+              POTSYNTH_ERROR ("coefficient set of a term out of range", POTSYNTH_EINVAL);
+            }
+          else if (!isfinite(tm->fac))
+            {
+              POTSYNTH_ERROR ("factor of a term must be finite", POTSYNTH_EINVAL);
+            }
+          else if (t > 0 &&
+                   !(tm->theta == out[c].term[0].theta && tm->dphi == out[c].term[0].dphi) &&
+                   !(potsynth_op_family(tm->theta, tm->dphi) == 1 &&
+                     potsynth_op_family(out[c].term[0].theta, out[c].term[0].dphi) == 1) &&
+                   !(out[c].component > 0 && out[c].weight > 0.0 &&
+                     potsynth_op_family(tm->theta, tm->dphi) == 2 &&
+                     potsynth_op_family(out[c].term[0].theta, out[c].term[0].dphi) == 2))
+            {
+              POTSYNTH_ERROR ("terms of an output must form one field component", POTSYNTH_EINVAL);
+            }
+        }
+
+      *npart += out[c].nterm;
+    }
+
+
+  return POTSYNTH_SUCCESS;
+}
+
+/*
+setp_functionals()
+  The arrays of the functionals of a model, their parts and factors per degree, from
+the outputs; and the (empty) arrays of its coefficients
+
+Inputs: w      - workspace, with its degrees and number of functionals
+        nset   - number of coefficient sets
+        radial - radial functions of the caller, or NULL
+        npart  - number of terms of all outputs
+        out    - outputs
+
+Return: success or POTSYNTH_ENOMEM (reported)
+*/
+
+static int
+setp_functionals(potsynth_workspace * w, const size_t nset, const potsynth_radial * radial,
+                 const size_t npart, const potsynth_output * out)
+{
+  const size_t lmax = w->lmax, L1 = lmax + 1, nfunc = w->nfunc;
+  const size_t nlm = L1 * (lmax + 2) / 2;
+  const size_t nrad = (radial != NULL) ? radial->n : 0;
+  size_t c, l, t, k;
+
+  w->nrad = nrad;
+  w->rfn = (radial != NULL) ? radial->f : NULL;
+  w->rfn_params = (radial != NULL) ? radial->params : NULL;
+  w->nset = nset;
+  w->nalf = nlm;
+  w->npart = npart;
+  w->rpow = malloc(nfunc * sizeof(int));
+  w->ccomp = malloc(nfunc * sizeof(int));
+  w->cwt = malloc(nfunc * sizeof(double));
+  w->pbase = malloc((nfunc + 1) * sizeof(size_t));
+  w->pset = malloc(npart * sizeof(size_t));
+  w->ptheta = malloc(npart * sizeof(int));
+  w->pdphi = malloc(npart * sizeof(int));
+  w->prfac = potsynth_aligned_calloc(npart * L1 * sizeof(double));
+  w->C = potsynth_aligned_calloc(nset * nlm * sizeof(double));
+  w->S = potsynth_aligned_calloc(nset * nlm * sizeof(double));
+  if (!w->rpow || !w->ccomp || !w->cwt || !w->pbase || !w->pset || !w->ptheta || !w->pdphi || !w->prfac || !w->C || !w->S)
+    {
+      POTSYNTH_ERROR ("unable to allocate model arrays", POTSYNTH_ENOMEM);
+    }
+
+  for (c = 0, k = 0; c < nfunc; ++c)
+    {
+      w->rpow[c] = (nrad > 0) ? 0 : out[c].rpow;
+      w->ccomp[c] = out[c].component;
+      w->cwt[c] = out[c].weight;
+      w->pbase[c] = k;
+
+      for (t = 0; t < out[c].nterm; ++t, ++k)
+        {
+          const potsynth_term * tm = &(out[c].term[t]);
+
+          w->pset[k] = tm->set;
+          w->ptheta[k] = tm->theta;
+          w->pdphi[k] = tm->dphi;
+
+          /* the constant factor is applied only when it is not 1, so that the per-degree
+             factors of models of potsynth_alloc() are those of version 1bb53c5 bit for bit
+             (the radial weights and hence the fast results may differ in the last bits) */
+          for (l = 0; l <= lmax; ++l)
+            {
+              const double rf = (tm->rfac != NULL) ? tm->rfac[l] : 1.0;
+              w->prfac[k * L1 + l] = (tm->fac == 1.0) ? rf : tm->fac * rf;
+            }
+        }
+    }
+  w->pbase[nfunc] = k;
+
+
+  return POTSYNTH_SUCCESS;
+}
+
+/*
+setp_components()
+  Find the irreducible components of the functionals, and check those given by the
+caller
+
+Return: success or error (reported)
+*/
+
+static int
+setp_components(potsynth_workspace * w)
+{
+  const size_t nfunc = w->nfunc;
+  size_t * grp = malloc(nfunc * sizeof(size_t));
+  size_t c, c2;
+  int bad = 0;
+
+  if (grp == NULL)
+    {
+      POTSYNTH_ERROR ("unable to allocate model arrays", POTSYNTH_ENOMEM);
+    }
+
+  w->ncomp = potsynth_components(w, grp);
+
+  /* the outputs of a component given by the caller must have the same radial power (one
+     radial basis bounds the error of the component) */
+  for (c = 0; c < nfunc && !bad; ++c)
+    {
+      for (c2 = 0; c2 < c && !bad; ++c2)
+        bad = (grp[c2] == grp[c] && w->rpow[c2] != w->rpow[c]);
+    }
+
+  free(grp);
+
+  if (bad)
+    {
+      POTSYNTH_ERROR ("outputs of a component must have the same radial power", POTSYNTH_EINVAL);
     }
 
   return POTSYNTH_SUCCESS;
 }
 
 /*
-potsynth_op_table()
-  The operator terms of the parts (w->nop, obase, ofunc, opart, osub, ocol, opost),
-functional-major, then part, then term of the operator; built once, used by both
-methods
+setp_coefficients()
+  Copy the coefficients of the sets from the public layout (degree by degree,
+potsynth_idx()) to the internal one (order by order)
 
-Return: success or error
+Inputs: w    - workspace
+        sets - coefficients of each set
 */
 
-int
-potsynth_op_table(potsynth_workspace * w)
+static void
+setp_coefficients(potsynth_workspace * w, const double * const * sets)
 {
-  size_t c, p, t, q;
+  const size_t lmin = w->lmin, lmax = w->lmax, mmax = w->mmax, nset = w->nset, nlm = w->nalf;
+  size_t l, m, s;
 
-  w->nop = 0;
-  for (p = 0; p < w->npart; ++p)
-    w->nop += potsynth_op_nterm(w->ptheta[p]);
-
-  w->obase = malloc((w->nfunc + 1) * sizeof(size_t));
-  w->ofunc = malloc((w->nop + 1) * sizeof(size_t));
-  w->opart = malloc((w->nop + 1) * sizeof(size_t));
-  w->osub = malloc((w->nop + 1) * sizeof(size_t));
-  w->ocol = malloc((w->nop + 1) * sizeof(int));
-  w->opost = malloc((w->nop + 1) * sizeof(int));
-  if (!w->obase || !w->ofunc || !w->opart || !w->osub || !w->ocol || !w->opost)
+  for (s = 0; s < nset; ++s)
     {
-      POTSYNTH_ERROR ("unable to allocate the operator terms", POTSYNTH_ENOMEM);
-    }
+      const double * cs = sets[s];
+      double * C = w->C + s * nlm;
+      double * S = w->S + s * nlm;
 
-  for (c = 0, q = 0; c < w->nfunc; ++c)
-    {
-      w->obase[c] = q;
-      for (p = w->pbase[c]; p < w->pbase[c + 1]; ++p)
+      for (l = lmin; l <= lmax; ++l)
         {
-          for (t = 0; t < potsynth_op_nterm(w->ptheta[p]); ++t, ++q)
+          const size_t M = (l < mmax) ? l : mmax;
+
+          for (m = 0; m <= M; ++m)
             {
-              w->ofunc[q] = c;
-              w->opart[q] = p;
-              w->osub[q] = t;
-              potsynth_op_term(w->ptheta[p], t, &(w->ocol[q]), &(w->opost[q]));
+              const size_t idx = potsynth_alf_idx(l, m, lmax);
+              const long ll = (long) l, lm = (long) m, llmin = (long) lmin, lmmax = (long) mmax;
+
+              C[idx] = cs[potsynth_idx(ll, lm, llmin, lmmax)];
+              if (m > 0)
+                S[idx] = cs[potsynth_idx(ll, -lm, llmin, lmmax)];
             }
         }
     }
-  w->obase[w->nfunc] = q;
+}
 
-  return POTSYNTH_SUCCESS;
+/*
+setp_fast()
+  Set up the fast method: the grid, the check against the direct sum, and the
+warning of a tolerance that was not reached
+
+Return: success or error (reported)
+*/
+
+static int
+setp_fast(potsynth_workspace * w)
+{
+  int status = potsynth_fast_init(w);
+
+  /* check the set-up against the direct sum at points where the error of the window
+   * is likely to be largest (potsynth_fast_check(); automatic width only). The check
+   * reports: the width is the one of the rule before set-up, and the grid is not
+   * built again */
+  if (status == POTSYNTH_SUCCESS && w->params.w <= 0)
+    {
+      const double ratio = potsynth_fast_check(w);
+
+      if (ratio < 0.0)
+        {
+          status = (int) -ratio;
+          potsynth_error("the check after set-up failed (out of memory, or the radial "
+                         "functions of the caller failed)", __FILE__, __LINE__, status);
+        }
+      else
+        w->check_err = ratio;
+    }
+
+  /* a tolerance that was not reached is reported once; the set-up succeeds, and
+   * potsynth_get_info() returns the flags and the accuracy that it supports */
+  if (status == POTSYNTH_SUCCESS)
+    {
+      double claim;
+      const int flags = tol_status(w, &claim);
+
+      if (flags)
+        {
+          const double err = w->radial_workspace_p->err;
+          char msg[320];
+          int n;
+
+          n = snprintf(msg, sizeof(msg), "requested accuracy not reached (eps = %.3g):", w->params.eps);
+          if (flags & POTSYNTH_TOL_RADIAL)
+            n += snprintf(msg + n, sizeof(msg) - (size_t) n, " bound of the radial error %.3g above its "
+                          "tolerance %.3g;", err, potsynth_radial_tol(&(w->params)));
+          if (flags & POTSYNTH_TOL_CHECK)
+            n += snprintf(msg + n, sizeof(msg) - (size_t) n, " error of the check after set-up %.3g "
+                          "above eps;", w->check_err);
+          snprintf(msg + n, sizeof(msg) - (size_t) n, " the set-up supports eps = %.3g "
+                   "(eps_claim of potsynth_get_info())", claim);
+          potsynth_warning(msg, __FILE__, __LINE__, POTSYNTH_ETOL);
+        }
+    }
+
+  return status;
 }
 
 /*
@@ -308,113 +582,13 @@ potsynth_alloc_setp(const size_t lmin, const size_t lmax, const size_t mmax,
                     const size_t nout, const potsynth_output * out, const potsynth_parameters * params)
 {
   const potsynth_parameters p = (params != NULL) ? *params : potsynth_default_parameters();
-  const size_t L1 = lmax + 1;
-  const size_t nlm = L1 * (lmax + 2) / 2;
   const size_t nfunc = nout;
-  const size_t nrad = (radial != NULL) ? radial->n : 0;
   potsynth_workspace * w;
-  size_t npart = 0;
-  size_t c, l, m, s, t, k;
+  size_t npart;
   int status;
 
-  if (lmin > lmax)
-    {
-      POTSYNTH_ERROR_NULL ("lmin must be <= lmax", POTSYNTH_EINVAL);
-    }
-  else if (mmax > lmax)
-    {
-      POTSYNTH_ERROR_NULL ("mmax must be <= lmax", POTSYNTH_EINVAL);
-    }
-  else if (lmax > POTSYNTH_LMAX)
-    {
-      POTSYNTH_ERROR_NULL ("lmax exceeds POTSYNTH_LMAX", POTSYNTH_EUNSUP);
-    }
-  else if (sets == NULL || out == NULL || nout == 0 || nset == 0)
-    {
-      POTSYNTH_ERROR_NULL ("coefficient sets and outputs must be given", POTSYNTH_EINVAL);
-    }
-  else if (radial != NULL && (radial->n == 0 || (radial->f == NULL && radial->n != 1)))
-    {
-      POTSYNTH_ERROR_NULL ("radial functions must be given (or one function without radial dependence)",
-                           POTSYNTH_EINVAL);
-    }
-  else if (!(a > 0.0) || !isfinite(a))
-    {
-      POTSYNTH_ERROR_NULL ("reference radius must be positive", POTSYNTH_EINVAL);
-    }
-  else if (!(p.eps > 0.0) || !isfinite(p.eps) || !(p.sigma >= 0.0) || (p.sigma > 0.0 && p.sigma < 1.0) ||
-           p.sigma > POTSYNTH_SIGMA_MAX || p.w < 0 || !(p.rank_tol >= 0.0) || p.nthreads < 0)
-    {
-      /* sigma below 1 would put the spectrum beyond the grid rows; the upper limit keeps
-       * the grid size computable (NaN fails the comparisons written with !) */
-      POTSYNTH_ERROR_NULL ("invalid parameters (eps, sigma, w, rank_tol or nthreads)", POTSYNTH_EINVAL);
-    }
-  else if (parameters_reserved(&p))
-    {
-      /* or a later version could not give the fields a meaning */
-      POTSYNTH_ERROR_NULL ("the reserved fields of the parameters must be zero: start from "
-                           "potsynth_default_parameters()", POTSYNTH_EINVAL);
-    }
-  else if (p.method != POTSYNTH_METHOD_AUTO && p.method != POTSYNTH_METHOD_FAST &&
-           p.method != POTSYNTH_METHOD_DIRECT)
-    {
-      POTSYNTH_ERROR_NULL ("invalid method", POTSYNTH_EINVAL);
-    }
-  else if (!(p.theta_min >= 0.0) || !(p.theta_max >= 0.0) || p.theta_max > M_PI ||
-           (p.theta_max > 0.0 && p.theta_min > p.theta_max) || (p.theta_max == 0.0 && p.theta_min > 0.0))
-    {
-      POTSYNTH_ERROR_NULL ("colatitude range must satisfy 0 <= theta_min <= theta_max <= pi", POTSYNTH_EINVAL);
-    }
-
-  for (c = 0; c < nfunc; ++c)
-    {
-      if (out[c].nterm == 0 || out[c].term == NULL)
-        {
-          POTSYNTH_ERROR_NULL ("each output needs at least one term", POTSYNTH_EINVAL);
-        }
-      else if (radial == NULL && (long) lmin + out[c].rpow < 0)
-        {
-          POTSYNTH_ERROR_NULL ("lmin + rpow must be >= 0", POTSYNTH_EINVAL);
-        }
-      else if (out[c].component < 0 || !(out[c].weight >= 0.0) || !isfinite(out[c].weight))
-        {
-          POTSYNTH_ERROR_NULL ("component and weight of an output must be >= 0", POTSYNTH_EINVAL);
-        }
-
-      for (t = 0; t < out[c].nterm; ++t)
-        {
-          const potsynth_term * tm = &(out[c].term[t]);
-
-          if (tm->theta < POTSYNTH_THETA_P || tm->theta > POTSYNTH_THETA_S2B)
-            {
-              POTSYNTH_ERROR_NULL ("invalid theta operator", POTSYNTH_EINVAL);
-            }
-          else if (tm->dphi != 0 && tm->dphi != 1)
-            {
-              POTSYNTH_ERROR_NULL ("dphi must be 0 or 1", POTSYNTH_EINVAL);
-            }
-          else if (tm->set >= nset || tm->set + ((nrad > 0) ? nrad : 1) > nset)
-            {
-              POTSYNTH_ERROR_NULL ("coefficient set of a term out of range", POTSYNTH_EINVAL);
-            }
-          else if (!isfinite(tm->fac))
-            {
-              POTSYNTH_ERROR_NULL ("factor of a term must be finite", POTSYNTH_EINVAL);
-            }
-          else if (t > 0 &&
-                   !(tm->theta == out[c].term[0].theta && tm->dphi == out[c].term[0].dphi) &&
-                   !(potsynth_op_family(tm->theta, tm->dphi) == 1 &&
-                     potsynth_op_family(out[c].term[0].theta, out[c].term[0].dphi) == 1) &&
-                   !(out[c].component > 0 && out[c].weight > 0.0 &&
-                     potsynth_op_family(tm->theta, tm->dphi) == 2 &&
-                     potsynth_op_family(out[c].term[0].theta, out[c].term[0].dphi) == 2))
-            {
-              POTSYNTH_ERROR_NULL ("terms of an output must form one field component", POTSYNTH_EINVAL);
-            }
-        }
-
-      npart += out[c].nterm;
-    }
+  if (setp_check(lmin, lmax, mmax, nset, sets, a, radial, nout, out, &p, &npart) != POTSYNTH_SUCCESS)
+    return NULL; /* reported by setp_check() */
 
   w = calloc(1, sizeof(potsynth_workspace));
   if (w == NULL)
@@ -453,115 +627,16 @@ potsynth_alloc_setp(const size_t lmin, const size_t lmax, const size_t mmax,
       POTSYNTH_ERROR_NULL ("fast method needs 0 < rmin <= rmax", POTSYNTH_EINVAL);
     }
 
-  w->nrad = nrad;
-  w->rfn = (radial != NULL) ? radial->f : NULL;
-  w->rfn_params = (radial != NULL) ? radial->params : NULL;
-  w->nset = nset;
-  w->nalf = nlm;
-  w->npart = npart;
-  w->rpow = malloc(nfunc * sizeof(int));
-  w->ccomp = malloc(nfunc * sizeof(int));
-  w->cwt = malloc(nfunc * sizeof(double));
-  w->pbase = malloc((nfunc + 1) * sizeof(size_t));
-  w->pset = malloc(npart * sizeof(size_t));
-  w->ptheta = malloc(npart * sizeof(int));
-  w->pdphi = malloc(npart * sizeof(int));
-  w->prfac = potsynth_aligned_calloc(npart * L1 * sizeof(double));
-  w->C = potsynth_aligned_calloc(nset * nlm * sizeof(double));
-  w->S = potsynth_aligned_calloc(nset * nlm * sizeof(double));
-  if (!w->rpow || !w->ccomp || !w->cwt || !w->pbase || !w->pset || !w->ptheta || !w->pdphi || !w->prfac || !w->C || !w->S)
+  /* the functionals, their components, and the coefficients */
+  if (setp_functionals(w, nset, radial, npart, out) != POTSYNTH_SUCCESS ||
+      potsynth_op_table(w) != POTSYNTH_SUCCESS ||
+      setp_components(w) != POTSYNTH_SUCCESS)
     {
       potsynth_free(w);
-      POTSYNTH_ERROR_NULL ("unable to allocate model arrays", POTSYNTH_ENOMEM);
+      return NULL; /* reported by the function that failed */
     }
 
-  for (c = 0, k = 0; c < nfunc; ++c)
-    {
-      w->rpow[c] = (nrad > 0) ? 0 : out[c].rpow;
-      w->ccomp[c] = out[c].component;
-      w->cwt[c] = out[c].weight;
-      w->pbase[c] = k;
-
-      for (t = 0; t < out[c].nterm; ++t, ++k)
-        {
-          const potsynth_term * tm = &(out[c].term[t]);
-
-          w->pset[k] = tm->set;
-          w->ptheta[k] = tm->theta;
-          w->pdphi[k] = tm->dphi;
-
-          /* the constant factor is applied only when it is not 1, so that the per-degree
-             factors of models of potsynth_alloc() are those of version 1bb53c5 bit for bit
-             (the radial weights and hence the fast results may differ in the last bits) */
-          for (l = 0; l <= lmax; ++l)
-            {
-              const double rf = (tm->rfac != NULL) ? tm->rfac[l] : 1.0;
-              w->prfac[k * L1 + l] = (tm->fac == 1.0) ? rf : tm->fac * rf;
-            }
-        }
-    }
-  w->pbase[nfunc] = k;
-
-  if (potsynth_op_table(w) != POTSYNTH_SUCCESS)
-    {
-      potsynth_free(w);
-      return NULL; /* reported by potsynth_op_table() */
-    }
-
-  /* field components; the outputs of a component given by the caller must have
-     the same radial power (one radial basis bounds the error of the component) */
-  {
-    size_t * grp = malloc(nfunc * sizeof(size_t));
-    size_t c2;
-    int bad = 0;
-
-    if (grp == NULL)
-      {
-        potsynth_free(w);
-        POTSYNTH_ERROR_NULL ("unable to allocate model arrays", POTSYNTH_ENOMEM);
-      }
-
-    w->ncomp = potsynth_components(w, grp);
-
-    for (c = 0; c < nfunc && !bad; ++c)
-      {
-        for (c2 = 0; c2 < c && !bad; ++c2)
-          bad = (grp[c2] == grp[c] && w->rpow[c2] != w->rpow[c]);
-      }
-
-    free(grp);
-
-    if (bad)
-      {
-        potsynth_free(w);
-        POTSYNTH_ERROR_NULL ("outputs of a component must have the same radial power", POTSYNTH_EINVAL);
-      }
-  }
-
-  /* public layout (degree-major, potsynth_idx) -> internal M-major */
-  {
-    for (s = 0; s < nset; ++s)
-      {
-        const double * cs = sets[s];
-        double * C = w->C + s * nlm;
-        double * S = w->S + s * nlm;
-
-        for (l = lmin; l <= lmax; ++l)
-          {
-            const size_t M = (l < mmax) ? l : mmax;
-
-            for (m = 0; m <= M; ++m)
-              {
-                const size_t idx = potsynth_alf_idx(l, m, lmax);
-                const long ll = (long) l, lm = (long) m, llmin = (long) lmin, lmmax = (long) mmax;
-
-                C[idx] = cs[potsynth_idx(ll, lm, llmin, lmmax)];
-                if (m > 0)
-                  S[idx] = cs[potsynth_idx(ll, -lm, llmin, lmmax)];
-              }
-          }
-      }
-  }
+  setp_coefficients(w, sets);
 
   w->alf_workspace_p = potsynth_alf_alloc(lmax);
   if (w->alf_workspace_p == NULL)
@@ -570,57 +645,7 @@ potsynth_alloc_setp(const size_t lmin, const size_t lmax, const size_t mmax,
       return NULL; /* reported by potsynth_alf_alloc() */
     }
 
-  if (w->method == POTSYNTH_METHOD_FAST)
-    {
-      status = potsynth_fast_init(w);
-
-      /* check the set-up against the direct sum at points where the error of the window
-       * is likely to be largest (potsynth_fast_check(); automatic width only). The check
-       * reports: the width is the one of the rule before set-up, and the grid is not
-       * built again */
-      if (status == POTSYNTH_SUCCESS && w->params.w <= 0)
-        {
-          const double ratio = potsynth_fast_check(w);
-
-          if (ratio < 0.0)
-            {
-              status = (int) -ratio;
-              potsynth_error("the check after set-up failed (out of memory, or the radial "
-                             "functions of the caller failed)", __FILE__, __LINE__, status);
-            }
-          else
-            w->check_err = ratio;
-        }
-
-      /* a tolerance that was not reached is reported once; the set-up succeeds, and
-       * potsynth_get_info() returns the flags and the accuracy that it supports */
-      if (status == POTSYNTH_SUCCESS)
-        {
-          double claim;
-          const int flags = tol_status(w, &claim);
-
-          if (flags)
-            {
-              const double err = w->radial_workspace_p->err;
-              char msg[320];
-              int n;
-
-              n = snprintf(msg, sizeof(msg), "requested accuracy not reached (eps = %.3g):", w->params.eps);
-              if (flags & POTSYNTH_TOL_RADIAL)
-                n += snprintf(msg + n, sizeof(msg) - (size_t) n, " bound of the radial error %.3g above its "
-                              "tolerance %.3g;", err, potsynth_radial_tol(&(w->params)));
-              if (flags & POTSYNTH_TOL_CHECK)
-                n += snprintf(msg + n, sizeof(msg) - (size_t) n, " error of the check after set-up %.3g "
-                              "above eps;", w->check_err);
-              snprintf(msg + n, sizeof(msg) - (size_t) n, " the set-up supports eps = %.3g "
-                       "(eps_claim of potsynth_get_info())", claim);
-              potsynth_warning(msg, __FILE__, __LINE__, POTSYNTH_ETOL);
-            }
-        }
-    }
-  else
-    status = potsynth_direct_init(w);
-
+  status = (w->method == POTSYNTH_METHOD_FAST) ? setp_fast(w) : potsynth_direct_init(w);
   if (status)
     {
       potsynth_free(w);
@@ -638,105 +663,6 @@ potsynth_alloc_setp(const size_t lmin, const size_t lmax, const size_t mmax,
     }
 
   return w;
-}
-
-/*
-potsynth_term_factors()
-  Factors per degree of one term of a part for order m, used by both methods to
-build their weight rows: f[l - m] = beta[l] rfac[l] x (factor of the operator
-term), for l from lstart to lmax, and 0 below lstart
-
-Inputs: w    - workspace
-        p    - part
-        sub  - term of the theta operator of the part
-        m    - order
-        beta - factors per degree beta[l] (radial expansion, fast method), or NULL
-        f    - (output) factors, f[l - m] for l = m..lmax
-
-Return: lstart, the first degree with a nonzero factor: max(lmin, m), or lmax + 1
-for P/sin and S2B at m = 0, where they are not defined
-*/
-
-size_t
-potsynth_term_factors(const potsynth_workspace * w, const size_t p, const size_t sub,
-                      const size_t m, const double * beta, double * f)
-{
-  const size_t L = w->lmax;
-  const int op = w->ptheta[p];
-  const double * rfac = w->prfac + p * (L + 1);
-  size_t lstart = (w->lmin > m) ? w->lmin : m;
-  size_t l;
-
-  if ((op == POTSYNTH_THETA_PSIN || op == POTSYNTH_THETA_S2B) && m == 0)
-    lstart = L + 1;
-
-  for (l = m; l <= L; ++l)
-    {
-      if (l < lstart)
-        f[l - m] = 0.0;
-      else if (beta != NULL)
-        f[l - m] = beta[l] * rfac[l] * potsynth_op_factor(op, sub, l, m);
-      else
-        f[l - m] = rfac[l] * potsynth_op_factor(op, sub, l, m);
-    }
-
-  return lstart;
-}
-
-/*
-potsynth_term_weights()
-  Weight rows of one term of a part for order m, used by both methods: the
-factors of potsynth_term_factors() times the coefficients of one set, so that
-wa[l - m] and wb[l - m] multiply the two parts (cos m phi, sin m phi) of the
-Legendre column; 0 below lstart
-
-Inputs: w    - workspace
-        p    - part
-        sub  - term of the theta operator of the part
-        set  - coefficient set
-        m    - order
-        beta - factors per degree beta[l] (radial expansion, fast method), or NULL
-        wa   - (output) wa[l - m], l = m..lmax
-        wb   - (output) wb[l - m], l = m..lmax
-
-Return: lstart, as potsynth_term_factors()
-
-Notes:
-1) A phi derivative turns C cos + S sin into m (S cos - C sin)
-*/
-
-size_t
-potsynth_term_weights(const potsynth_workspace * w, const size_t p, const size_t sub, const size_t set,
-                      const size_t m, const double * beta, double * wa, double * wb)
-{
-  const size_t L = w->lmax;
-  const double dm = (double) m;
-  const double * C = w->C + set * w->nalf;
-  const double * S = w->S + set * w->nalf;
-  const size_t lstart = potsynth_term_factors(w, p, sub, m, beta, wa);
-  size_t l;
-
-  for (l = m; l < lstart && l <= L; ++l)
-    wb[l - m] = 0.0;
-
-  for (l = lstart; l <= L; ++l)
-    {
-      const size_t idx = potsynth_alf_idx(l, m, L);
-      const double f = wa[l - m];
-
-      if (w->pdphi[p] == 0)
-        {
-          wa[l - m] = f * C[idx];
-          wb[l - m] = f * S[idx];
-        }
-      else
-        {
-          wa[l - m] = f * dm * S[idx];
-          wb[l - m] = -f * dm * C[idx];
-        }
-    }
-
-  return lstart;
 }
 
 /*
@@ -781,57 +707,26 @@ potsynth_free(potsynth_workspace * w)
   if (w == NULL)
     return; /* as free(NULL) */
 
-  if (w->rpow)
-    free(w->rpow);
-
-  if (w->ccomp)
-    free(w->ccomp);
-
-  if (w->cwt)
-    free(w->cwt);
-
-  if (w->pbase)
-    free(w->pbase);
-
-  if (w->pset)
-    free(w->pset);
-
-  if (w->ptheta)
-    free(w->ptheta);
-
+  free(w->rpow);
+  free(w->ccomp);
+  free(w->cwt);
+  free(w->pbase);
+  free(w->pset);
+  free(w->ptheta);
   free(w->obase);
   free(w->ofunc);
   free(w->opart);
   free(w->osub);
-  free(w->ocol);
-  free(w->opost);
-
-  if (w->pdphi)
-    free(w->pdphi);
-
-  if (w->prfac)
-    potsynth_aligned_free(w->prfac);
-
-  if (w->C)
-    potsynth_aligned_free(w->C);
-
-  if (w->S)
-    potsynth_aligned_free(w->S);
-
-  if (w->alf_workspace_p)
-    potsynth_alf_free(w->alf_workspace_p);
-
-  if (w->grid)
-    potsynth_aligned_free(w->grid);
-
-  if (w->radial_workspace_p)
-    potsynth_radial_free(w->radial_workspace_p);
-
+  free(w->oterm);
+  free(w->pdphi);
+  potsynth_aligned_free(w->prfac);
+  potsynth_aligned_free(w->C);
+  potsynth_aligned_free(w->S);
+  potsynth_alf_free(w->alf_workspace_p);
+  potsynth_aligned_free(w->grid);
+  potsynth_radial_free(w->radial_workspace_p);
   potsynth_direct_free(w);
-
-  if (w->omap)
-    free(w->omap);
-
+  free(w->omap);
   free(w);
 }
 
@@ -1014,76 +909,4 @@ potsynth_set_outputs(potsynth_workspace * w, const size_t nout, const double * m
   w->nout = nout;
 
   return POTSYNTH_SUCCESS;
-}
-
-/*
-potsynth_tensor_functionals()
-  Define the five functionals of the gradient tensor T = grad grad V of
-V = sum (a/r)^(l+1) Pbar_l^m [C cos(m phi) + S sin(m phi)], scaled by f:
-
-T_rr = f (l+1)(l+2) u^(l+3) P,      T_rt = -f (l+2) u^(l+3) dP/dtheta,
-T_rp = -f (l+2) u^(l+3) P/sin d/dphi,
-D    = T_tt - T_pp = f u^(l+3) S2A,  T_tp = f u^(l+3) S2B d/dphi
-
-Inputs: lmax - maximum SH degree
-        f    - scale factor (1/a^2 for the unit potential above)
-        func - (output) 5 functionals
-        rfac - (output) per-degree factors referenced by func, length 5*(lmax+1)
-
-Notes:
-1) See the documentation, "The gradient tensor"; potsynth_tensor_map()
-gives the six components from the five functionals
-*/
-
-void
-potsynth_tensor_functionals(const size_t lmax, const double f, potsynth_functional * func, double * rfac)
-{
-  const size_t L1 = lmax + 1;
-  const int ops[5] = { POTSYNTH_THETA_P, POTSYNTH_THETA_DP, POTSYNTH_THETA_PSIN,
-                       POTSYNTH_THETA_S2A, POTSYNTH_THETA_S2B };
-  const int dphi[5] = { 0, 0, 1, 0, 1 };
-  size_t c, l;
-
-  for (l = 0; l <= lmax; ++l)
-    {
-      const double dl = (double) l;
-
-      rfac[0 * L1 + l] = f * (dl + 1.0) * (dl + 2.0);
-      rfac[1 * L1 + l] = -f * (dl + 2.0);
-      rfac[2 * L1 + l] = -f * (dl + 2.0);
-      rfac[3 * L1 + l] = f;
-      rfac[4 * L1 + l] = f;
-    }
-
-  for (c = 0; c < 5; ++c)
-    {
-      func[c].rpow = 3;
-      func[c].rfac = rfac + c * L1;
-      func[c].theta = ops[c];
-      func[c].dphi = dphi[c];
-    }
-}
-
-/*
-potsynth_tensor_map()
-  Rows of an output map giving the six tensor components
-(rr, rt, rp, tt, tp, pp) from the five functionals of potsynth_tensor_functionals():
-T_tt = (-T_rr + D)/2, T_pp = (-T_rr - D)/2 (zero trace)
-
-Inputs: nfunc - number of functionals of the model
-        c0    - index of the first tensor functional
-        map   - (output) 6 rows of length nfunc, zeroed by the caller
-*/
-
-void
-potsynth_tensor_map(const size_t nfunc, const size_t c0, double * map)
-{
-  map[0 * nfunc + c0] = 1.0;
-  map[1 * nfunc + c0 + 1] = 1.0;
-  map[2 * nfunc + c0 + 2] = 1.0;
-  map[3 * nfunc + c0] = -0.5;
-  map[3 * nfunc + c0 + 3] = 0.5;
-  map[4 * nfunc + c0 + 4] = 1.0;
-  map[5 * nfunc + c0] = -0.5;
-  map[5 * nfunc + c0 + 3] = -0.5;
 }

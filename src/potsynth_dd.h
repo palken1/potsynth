@@ -206,4 +206,11 @@ dd_cospi(const unsigned long j, const unsigned long K)
   return neg ? dd_neg(sum) : sum;
 }
 
+/* radial.c: the triangular factor and the Jacobi method of the radial basis; not static,
+ * for tests/test_svd.c */
+#define POTSYNTH_DD_SWEEPS           100 /* most sweeps of the Jacobi method (it takes about 10) */
+
+void potsynth_dd_qr(const size_t N, const size_t P, dd * X, dd * R);
+size_t potsynth_dd_jacobi(const size_t P, dd * R, dd * V);
+
 #endif

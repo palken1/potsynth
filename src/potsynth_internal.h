@@ -11,6 +11,7 @@
 
 #include <math.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <stdint.h>
 
 #ifdef _OPENMP
@@ -112,6 +113,37 @@ typedef struct
                            tolerance could not be reached; -1 if not known */
 } potsynth_radial_workspace;
 
+/* scaled columns of the Legendre recursion (potsynth_alf_column()) */
+#define POTSYNTH_COL_Q               0 /* Q(l,m) = Pbar / sin^m */
+#define POTSYNTH_COL_E               1 /* E(l,m) = (dPbar/dtheta) / sin^(m-1); dPbar/dtheta for m = 0 */
+#define POTSYNTH_COL_G               2 /* G(l,m) = -dQ/dx, x = cos(theta) */
+
+/* one term of a theta operator: a column times x^xpow sin^(m - sdef)(theta), and a
+ * factor depending on l and m (potsynth_op_factor()). The sum over l is formed with the
+ * column, and the powers are applied to it at the nodes or points */
+typedef struct
+{
+  int col;              /* POTSYNTH_COL_xxx */
+  int sdef;             /* 0, 1 or 2; a term with 2 is zero for m < 2, and for m = 0 no
+                           power of sin(theta) is applied */
+  int xpow;             /* 0 or 1 */
+} potsynth_opterm;
+
+/* a theta operator (POTSYNTH_THETA_xxx): all that the library knows of it, in one table
+ * (ops.c), besides the factors of its terms (potsynth_op_factor()) and its mean square
+ * (potsynth_op_msq()) */
+typedef struct
+{
+  size_t nterm;             /* number of terms */
+  potsynth_opterm term[3];  /* terms */
+  int family;               /* field family: 0 scalar, 1 horizontal vector, 2 horizontal tensor, */
+  int dphi;                 /* to which it belongs with this number of phi derivatives */
+  int even;                 /* sign under theta -> 2 pi - theta: 1: (-1)^m (as P), 0: (-1)^(m-1) */
+  int swap;                 /* under theta -> pi - theta, with E, O the sums over l - m even, odd:
+                               0: E - O (as P), 1: O - E (as dP/dtheta) */
+  int m0;                   /* 1 if defined for m = 0; 0: zero there */
+} potsynth_op;
+
 struct potsynth_workspace
 {
   size_t lmin;          /* minimum SH degree */
@@ -149,8 +181,7 @@ struct potsynth_workspace
   size_t * ofunc;       /* functional of each operator term, length nop */
   size_t * opart;       /* part of each operator term */
   size_t * osub;        /* term number within the operator of its part */
-  int * ocol;           /* Legendre column of each operator term (POTSYNTH_COL_xxx) */
-  int * opost;          /* factor after the sum (POTSYNTH_POST_xxx) */
+  const potsynth_opterm ** oterm; /* each operator term: its column and powers of x and sin(theta) */
 
   /* outputs: linear combinations of the functionals at each point (front-ends) */
   size_t nout;          /* outputs per point (= nfunc without a map) */
@@ -198,25 +229,13 @@ struct potsynth_workspace
    * scaled column (Q, E or G) with a weight row, times a power of sin(theta) */
   size_t dnterm;        /* number of terms of the direct method (operator terms x sets of a radial function) */
   int * tcol;           /* column of each term (POTSYNTH_COL_xxx), length dnterm */
-  int * tpost;          /* factor applied after the sum (POTSYNTH_POST_xxx), length dnterm */
+  const potsynth_opterm ** tterm; /* each term (powers of x and sin(theta) applied after the sum), length dnterm */
   size_t * tfunc;       /* functional of each term, length dnterm */
-  int needG;            /* 1 if any term uses column G */
   double * dW;          /* weight rows (A, B per term) of order m at dW + doff[m],
                            rows of length lmax-m+1 */
   size_t * doff;        /* offsets into dW, length lmax+1 */
 };
 
-/* scaled ALF columns used by the direct method */
-#define POTSYNTH_COL_Q               0 /* Q(l,m) = Pbar / sin^m */
-#define POTSYNTH_COL_E               1 /* E(l,m) = (dPbar/dtheta) / sin^(m-1); dPbar/dtheta for m = 0 */
-#define POTSYNTH_COL_G               2 /* G(l,m) = -dQ/dx, x = cos(theta) */
-
-/* factor applied to a term after the sum over l, s = sin(theta) */
-#define POTSYNTH_POST_SM             0 /* s^m */
-#define POTSYNTH_POST_SM1            1 /* s^(m-1), 1 for m = 0 */
-#define POTSYNTH_POST_XSM            2 /* x s^m */
-#define POTSYNTH_POST_SM2            3 /* s^(m-2), m >= 2 only */
-#define POTSYNTH_POST_XSM2           4 /* x s^(m-2), m >= 2 only */
 
 struct potsynth_eval_workspace
 {
@@ -280,6 +299,13 @@ potsynth_part_set(const potsynth_workspace * w, const size_t p, const size_t i)
   return w->pset[p] + ((w->nrad > 0) ? i : 0);
 }
 
+/* shape parameter of the window of width w for oversampling sigma */
+static inline double
+potsynth_window_beta(const int w, const double sigma)
+{
+  return M_PI * (1.0 - 1.0 / (2.0 * sigma)) * w;
+}
+
 /*
  * Prototypes
  */
@@ -304,12 +330,19 @@ void potsynth_alf_free(potsynth_alf_workspace * w);
 void potsynth_alf_column(const size_t m, const double * x, const double * s,
                          double * Q, double * E, double * G, const potsynth_alf_workspace * w);
 void potsynth_alf_accum(const size_t nblk, const size_t nn, const size_t npair, const double * W,
-                        const size_t ldw, const unsigned char * src, const size_t * n0,
+                        const size_t ldw, const int * src, const size_t * n0,
                         const double * Q, const double * E, const double * G, const size_t bs,
                         double * acc);
-size_t potsynth_op_nterm(const int op);
-void potsynth_op_term(const int op, const size_t sub, int * col, int * post);
-double potsynth_op_factor(const int op, const size_t sub, const size_t l, const size_t m);
+
+/* check.c */
+double potsynth_fast_check(potsynth_workspace * w);
+
+/* components.c */
+int potsynth_func_family(const potsynth_workspace * w, const size_t c);
+double potsynth_func_weight(const potsynth_workspace * w, const size_t c);
+size_t potsynth_components(const potsynth_workspace * w, size_t * grp);
+int potsynth_radial_weights(const potsynth_workspace * w, const int normalize, double * wn);
+double potsynth_radial_tol(const potsynth_parameters * params);
 
 /* direct.c */
 int potsynth_direct_init(potsynth_workspace * w);
@@ -324,14 +357,18 @@ void potsynth_warning(const char * reason, const char * file, int line, int pots
 
 /* fast.c */
 int potsynth_fast_init(potsynth_workspace * w);
-double potsynth_fast_check(potsynth_workspace * w);
+
+/* ops.c */
+const potsynth_op * potsynth_op_info(const int op);
+size_t potsynth_op_nterm(const int op);
+double potsynth_op_factor(const int op, const size_t sub, const size_t l, const size_t m);
 double potsynth_op_msq(const int op, const int dphi, const size_t l, const size_t m);
 int potsynth_op_family(const int op, const int dphi);
-int potsynth_func_family(const potsynth_workspace * w, const size_t c);
-double potsynth_func_weight(const potsynth_workspace * w, const size_t c);
-size_t potsynth_components(const potsynth_workspace * w, size_t * grp);
-int potsynth_radial_weights(const potsynth_workspace * w, const int normalize, double * wn);
-double potsynth_radial_tol(const potsynth_parameters * params);
+int potsynth_op_table(potsynth_workspace * w);
+size_t potsynth_term_weights(const potsynth_workspace * w, const size_t p, const size_t sub, const size_t set,
+                             const size_t m, const double * beta, double * wa, double * wb);
+size_t potsynth_term_factors(const potsynth_workspace * w, const size_t p, const size_t sub,
+                             const size_t m, const double * beta, double * f);
 
 /* radial.c */
 potsynth_radial_workspace * potsynth_radial_alloc(const double u0, const double u1,
@@ -349,23 +386,20 @@ potsynth_workspace * potsynth_alloc_setp(const size_t lmin, const size_t lmax, c
                                          const potsynth_radial * radial,
                                          const size_t nout, const potsynth_output * out,
                                          const potsynth_parameters * params);
-int potsynth_op_table(potsynth_workspace * w);
-int potsynth_have_coef(const potsynth_workspace * w);
 
-/* shape parameter of the window of width w for oversampling sigma */
-static inline double
-potsynth_window_beta(const int w, const double sigma)
-{
-  return M_PI * (1.0 - 1.0 / (2.0 * sigma)) * w;
-}
-size_t potsynth_term_weights(const potsynth_workspace * w, const size_t p, const size_t sub, const size_t set,
-                             const size_t m, const double * beta, double * wa, double * wb);
-size_t potsynth_term_factors(const potsynth_workspace * w, const size_t p, const size_t sub,
-                             const size_t m, const double * beta, double * f);
 int potsynth_radial_eval(const potsynth_workspace * w, const double r, size_t * first, size_t * n, double * f);
 int potsynth_set_outputs(potsynth_workspace * w, const size_t nout, const double * map);
+
+/* tensor.c */
 void potsynth_tensor_functionals(const size_t lmax, const double f, potsynth_functional * func, double * rfac);
-void potsynth_tensor_map(const size_t nfunc, const size_t c0, double * map);
+int potsynth_tensor_outputs(potsynth_workspace * w);
+
+/* text.c */
+int potsynth_read_line(FILE * fp, char * line, const size_t size, const char comment, size_t * lineno);
+const char * potsynth_token(const char * p, char * tok, const size_t size);
+int potsynth_parse_long(const char * tok, long * v);
+int potsynth_parse_double(const char * tok, double * x);
+int potsynth_message(char * msg, const size_t size, const int code, const char * fmt, ...);
 
 /* util.c */
 void * potsynth_aligned_alloc(const size_t nbytes);
@@ -375,7 +409,6 @@ size_t potsynth_next_smooth(const size_t n, const size_t mult);
 int potsynth_max_threads(const int requested);
 void potsynth_pow_scaled(const double s, const size_t k, double * mant, int * expo);
 void potsynth_sincos_m(const size_t m, const double phi, double * c, double * s);
-int potsynth_parse_double(const char * tok, double * x);
 
 /* window.c */
 int potsynth_window_choose(const double eps, const double sigma);

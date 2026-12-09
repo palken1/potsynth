@@ -64,32 +64,26 @@ potsynth_direct_init(potsynth_workspace * w)
   const size_t nsetr = potsynth_nsetr(w);
   size_t m, k, q, i, total = 0;
 
-  if (potsynth_have_coef(w) != POTSYNTH_SUCCESS)
-    return POTSYNTH_EINVAL; /* reported by potsynth_have_coef() */
-
   /* terms: each operator term of the workspace (functional-major, then part, then term
      of the operator) for each radial function of the caller */
   w->dnterm = w->nop * nsetr;
 
   w->doff = malloc(L1 * sizeof(size_t));
   w->tcol = malloc(w->dnterm * sizeof(int));
-  w->tpost = malloc(w->dnterm * sizeof(int));
+  w->tterm = malloc(w->dnterm * sizeof(const potsynth_opterm *));
   w->tfunc = malloc(w->dnterm * sizeof(size_t));
-  if (w->doff == NULL || w->tcol == NULL || w->tpost == NULL || w->tfunc == NULL)
+  if (w->doff == NULL || w->tcol == NULL || w->tterm == NULL || w->tfunc == NULL)
     {
       POTSYNTH_ERROR ("unable to allocate direct method arrays", POTSYNTH_ENOMEM);
     }
 
-  w->needG = 0;
   for (q = 0, k = 0; q < w->nop; ++q)
     {
       for (i = 0; i < nsetr; ++i, ++k)
         {
-          w->tcol[k] = w->ocol[q];
-          w->tpost[k] = w->opost[q];
+          w->tcol[k] = w->oterm[q]->col;
+          w->tterm[k] = w->oterm[q];
           w->tfunc[k] = w->ofunc[q] * nsetr + i;
-          if (w->tcol[k] == POTSYNTH_COL_G)
-            w->needG = 1;
         }
     }
 
@@ -132,20 +126,11 @@ potsynth_direct_free(potsynth_workspace * w)
   if (w == NULL)
     return; /* as free(NULL) */
 
-  if (w->doff)
-    free(w->doff);
-
-  if (w->tcol)
-    free(w->tcol);
-
-  if (w->tpost)
-    free(w->tpost);
-
-  if (w->tfunc)
-    free(w->tfunc);
-
-  if (w->dW)
-    potsynth_aligned_free(w->dW);
+  free(w->doff);
+  free(w->tcol);
+  free(w->tterm);
+  free(w->tfunc);
+  potsynth_aligned_free(w->dW);
 }
 
 /* scratch space (doubles) per thread for potsynth_direct_block() */
@@ -264,51 +249,40 @@ static const direct_order_fn direct_order_vec[2][POTSYNTH_DIRECT_NVEC + 1] =
 
 #endif /* POTSYNTH_HAVE_VECEXT */
 
-/*
-potsynth_direct_block()
-  Evaluate all functionals at a block of up to POTSYNTH_NB points
-
-Inputs: nb      - number of points (<= POTSYNTH_NB)
-        r       - radius, length nb
-        theta   - colatitude (radians), length nb
-        phi     - longitude (radians), length nb
-        ldo     - leading dimension of out
-        out     - (output) out[c*ldo + j]
-        scratch - scratch space, length potsynth_direct_scratch_size()
-        w       - workspace
-
-Return: success, or POTSYNTH_EDOM if the radial functions of the caller failed
-        at a point (its outputs are then NaN)
-
-Notes:
-1) The diagonal scaling, s^(m-1), u^m and cos/sin(m phi) are carried across
-orders; cos/sin(m phi) by rotation, recomputed exactly every 16 orders so that
-rounding errors cannot accumulate
-
-2) s^(m-1) is kept as mantissa and exponent, renormalized only near underflow
-*/
-
-int
-potsynth_direct_block(const size_t nb, const double * r, const double * theta, const double * phi,
-                      const size_t ldo, double * out, double * scratch, const potsynth_workspace * w)
+/* the points of a block, and what is carried from one order to the next */
+typedef struct
 {
-  const size_t L = w->lmax;
-  const size_t nfunc = w->nfunc;
-  const size_t nterm = w->dnterm;
-  const potsynth_alf_workspace * alf = w->alf_workspace_p;
-  double * restrict acc = scratch;                       /* 2*nterm*NB */
-  const size_t nsetr = potsynth_nsetr(w);
-  double * restrict res = acc + 2 * nterm * POTSYNTH_NB; /* nfunc*nsetr*NB */
-  double x[POTSYNTH_NB], s[POTSYNTH_NB], s2[POTSYNTH_NB], u[POTSYNTH_NB], um[POTSYNTH_NB];
-  double ph[POTSYNTH_NB], e0[POTSYNTH_NB];
-  double c1[POTSYNTH_NB], s1[POTSYNTH_NB], cm[POTSYNTH_NB], sm[POTSYNTH_NB];
-  double pm[POTSYNTH_NB], pmp[POTSYNTH_NB];
-  int pe[POTSYNTH_NB], pep[POTSYNTH_NB];
-  size_t j, m, c, k;
+  double x[POTSYNTH_NB];    /* cos(theta) */
+  double s[POTSYNTH_NB];    /* sin(theta) */
+  double s2[POTSYNTH_NB];   /* sin^2(theta) */
+  double u[POTSYNTH_NB];    /* a/r; 1 with radial functions of the caller (no powers of a/r) */
+  double ph[POTSYNTH_NB];   /* phi in [0, 2 pi) */
+  double c1[POTSYNTH_NB];   /* cos(phi) */
+  double s1[POTSYNTH_NB];   /* sin(phi) */
+  /* of the current order m */
+  double um[POTSYNTH_NB];   /* u^m */
+  double cm[POTSYNTH_NB];   /* cos(m phi) */
+  double sm[POTSYNTH_NB];   /* sin(m phi) */
+  double pm[POTSYNTH_NB];   /* s^(m-1): mantissa */
+  double pmp[POTSYNTH_NB];  /* s^(m-2): mantissa */
+  int pe[POTSYNTH_NB];      /* exponent of s^(m-1) */
+  int pep[POTSYNTH_NB];     /* exponent of s^(m-2) */
+} direct_points;
+
+/* the points of a block for order 0; a block of fewer than POTSYNTH_NB points is filled
+ * with copies of its first point */
+static void
+direct_points_init(direct_points * P, const size_t nb, const double * r, const double * theta,
+                   const double * phi, const potsynth_workspace * w)
+{
+  double * x = P->x, * s = P->s, * s2 = P->s2, * u = P->u, * um = P->um, * ph = P->ph;
+  double * c1 = P->c1, * s1 = P->s1, * cm = P->cm, * sm = P->sm, * pm = P->pm, * pmp = P->pmp;
+  int * pe = P->pe, * pep = P->pep;
+  size_t j;
 
   for (j = 0; j < POTSYNTH_NB; ++j)
     {
-      const size_t jj = (j < nb) ? j : 0; /* pad with a copy of the first point */
+      const size_t jj = (j < nb) ? j : 0;
       double p = fmod(phi[jj], 2.0 * M_PI);
 
       if (p < 0.0)
@@ -329,157 +303,198 @@ potsynth_direct_block(const size_t nb, const double * r, const double * theta, c
       pmp[j] = 1.0;
       pep[j] = 0;
     }
+}
 
-  memset(res, 0, nfunc * nsetr * POTSYNTH_NB * sizeof(double));
+/*
+direct_points_next()
+  Carry cos/sin(m phi), s^(m-1) and u^m from order m - 1 to order m >= 1
 
-  for (m = 0; m <= w->mmax; ++m)
+Notes:
+1) cos/sin(m phi) by rotation, recomputed exactly every 16 orders so that
+rounding errors cannot accumulate
+
+2) s^(m-1) is kept as mantissa and exponent, renormalized only near underflow
+*/
+
+static void
+direct_points_next(direct_points * P, const size_t m)
+{
+  const double * s = P->s, * u = P->u, * ph = P->ph, * c1 = P->c1, * s1 = P->s1;
+  double * um = P->um, * cm = P->cm, * sm = P->sm, * pm = P->pm, * pmp = P->pmp;
+  int * pe = P->pe, * pep = P->pep;
+  size_t j;
+
+  for (j = 0; j < POTSYNTH_NB; ++j)
     {
-      const size_t nn = L - m + 1;
-      const int scale = alf->scale[m];
-      const double * Wm = w->dW + w->doff[m];
-      const double * ab = alf->ab + 2 * potsynth_alf_idx(m, m, L);
-      const double * t = (m == 0) ? s : s2; /* derivative recursion factor */
-      const double q0 = alf->qmm[m];
-
-      if (m > 0)
+      /* cos/sin(m phi) */
+      if ((m & 15) == 0)
         {
-          for (j = 0; j < POTSYNTH_NB; ++j)
+          potsynth_sincos_m(m, ph[j], &cm[j], &sm[j]);
+        }
+      else
+        {
+          const double ct = cm[j] * c1[j] - sm[j] * s1[j];
+
+          sm[j] = sm[j] * c1[j] + cm[j] * s1[j];
+          cm[j] = ct;
+        }
+
+      /* s^(m-1), keeping s^(m-2) */
+      if (m > 1)
+        {
+          pmp[j] = pm[j];
+          pep[j] = pe[j];
+
+          pm[j] *= s[j];
+          if (fabs(pm[j]) < 0x1p-500 && pm[j] != 0.0)
             {
-              /* cos/sin(m phi) */
-              if ((m & 15) == 0)
-                {
-                  potsynth_sincos_m(m, ph[j], &cm[j], &sm[j]);
-                }
-              else
-                {
-                  const double ct = cm[j] * c1[j] - sm[j] * s1[j];
+              int e;
 
-                  sm[j] = sm[j] * c1[j] + cm[j] * s1[j];
-                  cm[j] = ct;
-                }
-
-              /* s^(m-1), keeping s^(m-2) */
-              if (m > 1)
-                {
-                  pmp[j] = pm[j];
-                  pep[j] = pe[j];
-
-                  pm[j] *= s[j];
-                  if (fabs(pm[j]) < 0x1p-500 && pm[j] != 0.0)
-                    {
-                      int e;
-
-                      pm[j] = frexp(pm[j], &e);
-                      pe[j] += e;
-                    }
-                }
-
-              um[j] *= u[j];
+              pm[j] = frexp(pm[j], &e);
+              pe[j] += e;
             }
         }
 
-      /* E(m,m) = m x Q(m,m) */
-      for (j = 0; j < POTSYNTH_NB; ++j)
-        e0[j] = (double) m * x[j] * q0;
+      um[j] *= u[j];
+    }
+}
+
+/*
+direct_sums()
+  Sums over l of all terms for one order at the points of a block:
+acc[(2k)*NB + j] and acc[(2k+1)*NB + j], the parts of term k that multiply
+cos(m phi) and sin(m phi) (kernels direct_order_xxx())
+*/
+
+static void
+direct_sums(const size_t m, const direct_points * P, double * restrict acc, const potsynth_workspace * w)
+{
+  const size_t nterm = w->dnterm;
+  const size_t nn = w->lmax - m + 1;
+  const potsynth_alf_workspace * alf = w->alf_workspace_p;
+  const double * Wm = w->dW + w->doff[m];
+  const double * ab = alf->ab + 2 * potsynth_alf_idx(m, m, w->lmax);
+  const double * x = P->x, * u = P->u, * um = P->um;
+  const double * t = (m == 0) ? P->s : P->s2; /* derivative recursion factor */
+  const double q0 = alf->qmm[m];
+  double e0[POTSYNTH_NB];
+  size_t j;
+
+  /* E(m,m) = m x Q(m,m) */
+  for (j = 0; j < POTSYNTH_NB; ++j)
+    e0[j] = (double) m * x[j] * q0;
 
 #ifdef POTSYNTH_HAVE_VECEXT
+  {
+    size_t h, q, k0;
+
+    for (h = 0; h < POTSYNTH_NB; h += 4)
       {
-        size_t h, q, k0;
+        potsynth_d4 xv, tv, uv, unv, qv, ev;
 
-        for (h = 0; h < POTSYNTH_NB; h += 4)
+        for (q = 0; q < 4; ++q)
           {
-            potsynth_d4 xv, tv, uv, unv, qv, ev;
+            xv[q] = x[h + q];
+            tv[q] = t[h + q];
+            uv[q] = u[h + q];
+            unv[q] = um[h + q];
+            qv[q] = q0;
+            ev[q] = e0[h + q];
+          }
 
-            for (q = 0; q < 4; ++q)
-              {
-                xv[q] = x[h + q];
-                tv[q] = t[h + q];
-                uv[q] = u[h + q];
-                unv[q] = um[h + q];
-                qv[q] = q0;
-                ev[q] = e0[h + q];
-              }
+        /* groups of up to NVEC terms, each with its own pass of the recursion */
+        for (k0 = 0; k0 < nterm; k0 += POTSYNTH_DIRECT_NVEC)
+          {
+            const size_t nk = (nterm - k0 < POTSYNTH_DIRECT_NVEC) ? nterm - k0 : POTSYNTH_DIRECT_NVEC;
+            int needG = 0;
 
-            /* groups of up to NVEC terms, each with its own pass of the recursion */
-            for (k0 = 0; k0 < nterm; k0 += POTSYNTH_DIRECT_NVEC)
-              {
-                const size_t nk = (nterm - k0 < POTSYNTH_DIRECT_NVEC) ? nterm - k0 : POTSYNTH_DIRECT_NVEC;
-                int needG = 0;
+            for (q = 0; q < nk; ++q)
+              needG |= (w->tcol[k0 + q] == POTSYNTH_COL_G);
 
-                for (q = 0; q < nk; ++q)
-                  needG |= (w->tcol[k0 + q] == POTSYNTH_COL_G);
-
-                (direct_order_vec[needG][nk])(Wm + 2 * k0 * nn, nn, ab, alf->cl[m], w->tcol + k0,
-                                              xv, tv, uv, unv, qv, ev,
-                                              acc + 2 * k0 * POTSYNTH_NB + h);
-              }
+            (direct_order_vec[needG][nk])(Wm + 2 * k0 * nn, nn, ab, alf->cl[m], w->tcol + k0,
+                                          xv, tv, uv, unv, qv, ev,
+                                          acc + 2 * k0 * POTSYNTH_NB + h);
           }
       }
+  }
 #else
-      direct_order_generic(nterm, Wm, nn, ab, alf->cl[m], w->tcol, x, t, u, um, q0, e0, acc);
+  direct_order_generic(nterm, Wm, nn, ab, alf->cl[m], w->tcol, x, t, u, um, q0, e0, acc);
 #endif
+}
 
-      for (k = 0; k < nterm; ++k)
+/*
+direct_apply()
+  Add the terms of one order to the functionals: each sum times cos/sin(m phi)
+and its powers x^xpow s^(m - sdef)
+
+Inputs: acc - sums of direct_sums()
+        res - (input/output) functionals, res[(c*nsetr + i)*NB + j]
+*/
+
+static void
+direct_apply(const size_t m, const direct_points * P, const double * acc, double * restrict res,
+             const potsynth_workspace * w)
+{
+  const size_t nterm = w->dnterm;
+  const int scale = w->alf_workspace_p->scale[m];
+  const double * x = P->x, * s = P->s, * cm = P->cm, * sm = P->sm, * pm = P->pm, * pmp = P->pmp;
+  const int * pe = P->pe, * pep = P->pep;
+  size_t j, k;
+
+  for (k = 0; k < nterm; ++k)
+    {
+      const potsynth_opterm * ot = w->tterm[k]; /* the sum times x^xpow s^(m - sdef) */
+      const double * aa = acc + 2 * k * POTSYNTH_NB;
+      const double * bb = aa + POTSYNTH_NB;
+      double * rr = res + w->tfunc[k] * POTSYNTH_NB;
+
+      /* s^(m-2) terms have zero weights for m < 2 */
+      if (m < 2 && ot->sdef == 2)
+        continue;
+
+      for (j = 0; j < POTSYNTH_NB; ++j)
         {
-          const int post = w->tpost[k];
-          const double * aa = acc + 2 * k * POTSYNTH_NB;
-          const double * bb = aa + POTSYNTH_NB;
-          double * rr = res + w->tfunc[k] * POTSYNTH_NB;
+          double v = aa[j] * cm[j] + bb[j] * sm[j];
 
-          /* s^(m-2) terms have zero weights for m < 2 */
-          if (m < 2 && (post == POTSYNTH_POST_SM2 || post == POTSYNTH_POST_XSM2))
-            continue;
-
-          for (j = 0; j < POTSYNTH_NB; ++j)
+          if (m == 0)
             {
-              double v = aa[j] * cm[j] + bb[j] * sm[j];
-
-              if (m == 0)
-                {
-                  if (post == POTSYNTH_POST_XSM)
-                    v *= x[j];
-                }
-              else
-                {
-                  double mant;
-                  int expo;
-
-                  switch (post)
-                    {
-                      case POTSYNTH_POST_SM:
-                        mant = pm[j] * s[j];
-                        expo = pe[j];
-                        break;
-
-                      case POTSYNTH_POST_SM1:
-                        mant = pm[j];
-                        expo = pe[j];
-                        break;
-
-                      case POTSYNTH_POST_XSM:
-                        mant = pm[j] * s[j] * x[j];
-                        expo = pe[j];
-                        break;
-
-                      case POTSYNTH_POST_SM2:
-                        mant = pmp[j];
-                        expo = pep[j];
-                        break;
-
-                      default: /* POTSYNTH_POST_XSM2 */
-                        mant = pmp[j] * x[j];
-                        expo = pep[j];
-                        break;
-                    }
-
-                  expo += scale;
-                  v = (expo == 0) ? v * mant : ldexp(v * mant, expo);
-                }
-
-              rr[j] += v;
+              if (ot->xpow)
+                v *= x[j];
             }
+          else
+            {
+              /* s^(m-1) and s^(m-2) are carried as mantissa and exponent (pm, pmp) */
+              double mant = (ot->sdef == 2) ? pmp[j] : (ot->sdef == 1) ? pm[j] : pm[j] * s[j];
+              const int expo = ((ot->sdef == 2) ? pep[j] : pe[j]) + scale;
+
+              if (ot->xpow)
+                mant *= x[j];
+
+              v = (expo == 0) ? v * mant : ldexp(v * mant, expo);
+            }
+
+          rr[j] += v;
         }
     }
+}
+
+/*
+direct_values()
+  The values at the points from the sums of all orders: times the radial
+functions of the caller, or the power of a/r of each functional
+
+Return: success, or POTSYNTH_EDOM if the radial functions of the caller failed
+        at a point (its outputs are then NaN)
+*/
+
+static int
+direct_values(const size_t nb, const double * r, const direct_points * P, double * res,
+              const size_t ldo, double * out, const potsynth_workspace * w)
+{
+  const size_t nfunc = w->nfunc;
+  const size_t nsetr = potsynth_nsetr(w);
+  const double * u = P->u;
+  size_t j, c;
 
   if (w->nrad > 0)
     {
@@ -533,6 +548,51 @@ potsynth_direct_block(const size_t nb, const double * r, const double * theta, c
     }
 
   return POTSYNTH_SUCCESS;
+}
+
+/*
+potsynth_direct_block()
+  Evaluate all functionals at a block of up to POTSYNTH_NB points
+
+Inputs: nb      - number of points (<= POTSYNTH_NB)
+        r       - radius, length nb
+        theta   - colatitude (radians), length nb
+        phi     - longitude (radians), length nb
+        ldo     - leading dimension of out
+        out     - (output) out[c*ldo + j]
+        scratch - scratch space, length potsynth_direct_scratch_size()
+        w       - workspace
+
+Return: success, or POTSYNTH_EDOM if the radial functions of the caller failed
+        at a point (its outputs are then NaN)
+
+Notes:
+1) The diagonal scaling, s^(m-1), u^m and cos/sin(m phi) are carried across
+orders (direct_points_next())
+*/
+
+int
+potsynth_direct_block(const size_t nb, const double * r, const double * theta, const double * phi,
+                      const size_t ldo, double * out, double * scratch, const potsynth_workspace * w)
+{
+  double * restrict acc = scratch;                              /* 2*nterm*NB */
+  double * restrict res = acc + 2 * w->dnterm * POTSYNTH_NB;    /* nfunc*nsetr*NB */
+  direct_points P;
+  size_t m;
+
+  direct_points_init(&P, nb, r, theta, phi, w);
+  memset(res, 0, w->nfunc * potsynth_nsetr(w) * POTSYNTH_NB * sizeof(double));
+
+  for (m = 0; m <= w->mmax; ++m)
+    {
+      if (m > 0)
+        direct_points_next(&P, m);
+
+      direct_sums(m, &P, acc, w);
+      direct_apply(m, &P, acc, res, w);
+    }
+
+  return direct_values(nb, r, &P, res, ldo, out, w);
 }
 
 #ifndef POTSYNTH_HAVE_VECEXT

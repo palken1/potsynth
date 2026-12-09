@@ -24,16 +24,19 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <ctype.h>
 #include <math.h>
 
 #include "potsynth_internal.h"
 #include "potsynth_mag.h"
 
 #define POTSYNTH_SHC_LINE            4096 /* maximum line length */
+#define POTSYNTH_SHC_TOKEN           64   /* maximum length of a number */
 
-static int shc_read_line(FILE * fp, char * line, size_t * lineno);
-static int shc_is_blank(const char * line);
+static int shc_read(FILE * fp, const char * filename, const size_t lmax, potsynth_shc ** shc_p,
+                    char * msg, const size_t nmsg);
+static int shc_read_coef(FILE * fp, const char * filename, const long lmax_file, potsynth_shc * shc,
+                         unsigned char * seen, size_t * lineno, size_t * nread, char * msg,
+                         const size_t nmsg);
 
 /*
 potsynth_shc_read()
@@ -55,113 +58,155 @@ potsynth_idx(l,m,lmin,lmax), ready for potsynth_mag_alloc()
 potsynth_shc *
 potsynth_shc_read(const char * filename, const size_t lmax)
 {
-  char line[POTSYNTH_SHC_LINE];
   char msg[POTSYNTH_SHC_LINE + 128];
-  char num[64]; /* one number of a line */
-  potsynth_shc * shc;
-  unsigned char * seen;
-  size_t lineno = 0, nread = 0, nlm;
-  long hdr[5];
-  FILE * fp;
-  int nh, status, rderr;
+  potsynth_shc * shc = NULL;
+  FILE * fp = fopen(filename, "r");
+  int status;
 
-  fp = fopen(filename, "r");
   if (fp == NULL)
     {
       snprintf(msg, sizeof(msg), "unable to open SHC file %s", filename);
       POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
     }
 
-  /* header line */
-  status = shc_read_line(fp, line, &lineno);
+  /* an error of the reader leaves its message in msg */
+  status = shc_read(fp, filename, lmax, &shc, msg, sizeof(msg));
+  fclose(fp);
+
   if (status)
     {
-      fclose(fp);
-      snprintf(msg, sizeof(msg), "%s: header line not found", filename);
-      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
+      potsynth_shc_free(shc);
+      POTSYNTH_ERROR_NULL (msg, status);
     }
 
-  nh = sscanf(line, "%ld %ld %ld %ld %ld", &hdr[0], &hdr[1], &hdr[2], &hdr[3], &hdr[4]);
-  if (nh < 3 || hdr[0] < 1 || hdr[1] < hdr[0] || hdr[2] < 1)
+  return shc;
+}
+
+/*
+shc_read()
+  Read the header, the epoch and the coefficients of an SHC file
+
+Inputs: fp       - file
+        filename - its name, for the messages
+        lmax     - maximum degree to read, or 0 for the lmax of the file
+        shc_p    - (output) model; the caller frees it, also after an error
+        msg      - (output) message of an error, length nmsg
+
+Return: success or error
+*/
+
+static int
+shc_read(FILE * fp, const char * filename, const size_t lmax, potsynth_shc ** shc_p,
+         char * msg, const size_t nmsg)
+{
+  char line[POTSYNTH_SHC_LINE], tok[POTSYNTH_SHC_TOKEN];
+  potsynth_shc * shc;
+  unsigned char * seen;
+  size_t lineno = 0, nread = 0, nlm;
+  long hdr[3]; /* lmin, lmax, ntimes; the spline order and step after them are not used */
+  const char * p = line;
+  int status, k;
+
+  /* header line */
+  if (potsynth_read_line(fp, line, sizeof(line), '#', &lineno))
+    return potsynth_message(msg, nmsg, POTSYNTH_EFILE, "%s: header line not found", filename);
+
+  for (k = 0; k < 3; ++k)
     {
-      fclose(fp);
-      snprintf(msg, sizeof(msg), "%s:%zu: invalid header line (expected lmin lmax ntimes ...)",
-               filename, lineno);
-      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
+      p = potsynth_token(p, tok, sizeof(tok));
+      if (potsynth_parse_long(tok, &hdr[k]))
+        break;
     }
+
+  if (k < 3 || hdr[0] < 1 || hdr[1] < hdr[0] || hdr[2] < 1)
+    return potsynth_message(msg, nmsg, POTSYNTH_EFILE,
+                            "%s:%zu: invalid header line (expected lmin lmax ntimes ...)", filename, lineno);
   else if (lmax > (size_t) hdr[1] || (lmax > 0 && lmax < (size_t) hdr[0]))
-    {
-      /* compared as size_t: long is 32 bits on Windows */
-      fclose(fp);
-      snprintf(msg, sizeof(msg), "%s: requested lmax = %zu outside the degrees %ld..%ld of the file",
-               filename, lmax, hdr[0], hdr[1]);
-      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EINVAL);
-    }
+    /* compared as size_t: long is 32 bits on Windows */
+    return potsynth_message(msg, nmsg, POTSYNTH_EINVAL,
+                            "%s: requested lmax = %zu outside the degrees %ld..%ld of the file",
+                            filename, lmax, hdr[0], hdr[1]);
   else if ((lmax > 0 ? (long) lmax : hdr[1]) > POTSYNTH_LMAX)
-    {
-      fclose(fp);
-      snprintf(msg, sizeof(msg), "%s: lmax = %ld exceeds POTSYNTH_LMAX; give a smaller lmax", filename,
-               (lmax > 0 ? (long) lmax : hdr[1]));
-      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EUNSUP);
-    }
+    return potsynth_message(msg, nmsg, POTSYNTH_EUNSUP, "%s: lmax = %ld exceeds POTSYNTH_LMAX; give a smaller lmax",
+                            filename, (lmax > 0 ? (long) lmax : hdr[1]));
   else if (hdr[2] != 1)
-    {
-      fclose(fp);
-      snprintf(msg, sizeof(msg),
-               "%s: time-dependent SHC files (%ld epochs) are not supported; only static models",
-               filename, hdr[2]);
-      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EUNSUP);
-    }
+    return potsynth_message(msg, nmsg, POTSYNTH_EUNSUP,
+                            "%s: time-dependent SHC files (%ld epochs) are not supported; only static models",
+                            filename, hdr[2]);
 
-  shc = calloc(1, sizeof(potsynth_shc));
+  *shc_p = shc = calloc(1, sizeof(potsynth_shc));
   if (shc == NULL)
-    {
-      fclose(fp);
-      POTSYNTH_ERROR_NULL ("unable to allocate SHC model", POTSYNTH_ENOMEM);
-    }
+    return potsynth_message(msg, nmsg, POTSYNTH_ENOMEM, "unable to allocate SHC model");
 
   shc->lmin = (size_t) hdr[0];
   shc->lmax = (lmax > 0) ? lmax : (size_t) hdr[1];
   shc->mmax = shc->lmax;
   nlm = potsynth_nlm(shc->lmin, shc->lmax, shc->mmax);
   shc->gh = malloc(nlm * sizeof(double));
-  seen = calloc(nlm, 1);
-  if (shc->gh == NULL || seen == NULL)
-    {
-      fclose(fp);
-      free(seen);
-      potsynth_shc_free(shc);
-      POTSYNTH_ERROR_NULL ("unable to allocate SHC coefficients", POTSYNTH_ENOMEM);
-    }
+  if (shc->gh == NULL)
+    return potsynth_message(msg, nmsg, POTSYNTH_ENOMEM, "unable to allocate SHC coefficients");
 
   /* epoch line; numbers are read as tokens by potsynth_parse_double(), which does not
    * depend on the locale as "%lf" does */
-  status = shc_read_line(fp, line, &lineno);
-  if (status || sscanf(line, "%63s", num) != 1 || potsynth_parse_double(num, &(shc->epoch)) ||
-      !isfinite(shc->epoch))
-    {
-      fclose(fp);
-      free(seen);
-      potsynth_shc_free(shc);
-      snprintf(msg, sizeof(msg), "%s:%zu: invalid or missing epoch line", filename, lineno);
-      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
-    }
+  status = potsynth_read_line(fp, line, sizeof(line), '#', &lineno);
+  potsynth_token(line, tok, sizeof(tok));
+  if (status || potsynth_parse_double(tok, &(shc->epoch)) || !isfinite(shc->epoch))
+    return potsynth_message(msg, nmsg, POTSYNTH_EFILE, "%s:%zu: invalid or missing epoch line", filename, lineno);
 
   /* coefficient lines */
-  while ((status = shc_read_line(fp, line, &lineno)) == 0)
-    {
-      long l, m;
-      double value = 0.0;
-      char extra;
-      int c = sscanf(line, "%ld %ld %63s %c", &l, &m, num, &extra);
-      size_t idx;
-      const char * err = NULL;
+  seen = calloc(nlm, 1);
+  if (seen == NULL)
+    return potsynth_message(msg, nmsg, POTSYNTH_ENOMEM, "unable to allocate SHC coefficients");
 
-      if (c == 4)
+  status = shc_read_coef(fp, filename, hdr[1], shc, seen, &lineno, &nread, msg, nmsg);
+  free(seen);
+
+  if (status)
+    return status;
+  else if (nread != nlm)
+    return potsynth_message(msg, nmsg, POTSYNTH_EFILE, "%s: %zu of %zu coefficients present", filename, nread, nlm);
+
+  return POTSYNTH_SUCCESS;
+}
+
+/*
+shc_read_coef()
+  Read the coefficient lines of an SHC file, "l m value", to the end of the file
+
+Inputs: lmax_file - maximum degree of the file
+        shc       - model; coefficients above shc->lmax are skipped
+        seen      - 1 for the coefficients read, length nlm, zero on input
+        lineno    - (input/output) line number
+        nread     - (output) number of coefficients read
+        (the other arguments as shc_read())
+
+Return: success or error
+*/
+
+static int
+shc_read_coef(FILE * fp, const char * filename, const long lmax_file, potsynth_shc * shc,
+              unsigned char * seen, size_t * lineno, size_t * nread, char * msg, const size_t nmsg)
+{
+  char line[POTSYNTH_SHC_LINE];
+  char tl[POTSYNTH_SHC_TOKEN], tm[POTSYNTH_SHC_TOKEN], tv[POTSYNTH_SHC_TOKEN], extra[POTSYNTH_SHC_TOKEN];
+  int status;
+
+  while ((status = potsynth_read_line(fp, line, sizeof(line), '#', lineno)) == 0)
+    {
+      const char * p = potsynth_token(line, tl, sizeof(tl));
+      const char * err = NULL;
+      double value = 0.0;
+      long l = 0, m = 0;
+
+      p = potsynth_token(p, tm, sizeof(tm));
+      p = potsynth_token(p, tv, sizeof(tv));
+      potsynth_token(p, extra, sizeof(extra));
+
+      if (extra[0] != '\0')
         err = "unexpected extra column";
-      else if (c != 3 || potsynth_parse_double(num, &value))
+      else if (potsynth_parse_long(tl, &l) || potsynth_parse_long(tm, &m) || potsynth_parse_double(tv, &value))
         err = "expected 'l m value'";
-      else if (l < (long) shc->lmin || l > hdr[1] || labs(m) > l)
+      else if (l < (long) shc->lmin || l > lmax_file || labs(m) > l)
         err = "degree/order outside the range of the header";
       else if (!isfinite(value))
         err = "non-finite coefficient";
@@ -170,7 +215,7 @@ potsynth_shc_read(const char * filename, const size_t lmax)
 
       if (err == NULL)
         {
-          idx = potsynth_idx(l, m, (long) shc->lmin, (long) shc->mmax);
+          const size_t idx = potsynth_idx(l, m, (long) shc->lmin, (long) shc->mmax);
 
           if (seen[idx])
             {
@@ -180,44 +225,21 @@ potsynth_shc_read(const char * filename, const size_t lmax)
             {
               seen[idx] = 1;
               shc->gh[idx] = value;
-              ++nread;
+              ++(*nread);
             }
         }
 
       if (err != NULL)
-        {
-          fclose(fp);
-          free(seen);
-          potsynth_shc_free(shc);
-          snprintf(msg, sizeof(msg), "%s:%zu: %s", filename, lineno, err);
-          POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
-        }
+        return potsynth_message(msg, nmsg, POTSYNTH_EFILE, "%s:%zu: %s", filename, *lineno, err);
     }
 
-  rderr = ferror(fp); /* the loop ends at the end of the file or at a read error */
-  fclose(fp);
-  free(seen);
-
+  /* the loop ends at the end of the file, at a line that is too long or at a read error */
   if (status > 0)
-    {
-      potsynth_shc_free(shc);
-      snprintf(msg, sizeof(msg), "%s:%zu: line too long", filename, lineno);
-      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
-    }
-  else if (rderr)
-    {
-      potsynth_shc_free(shc);
-      snprintf(msg, sizeof(msg), "%s: read error after line %zu", filename, lineno);
-      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
-    }
-  else if (nread != nlm)
-    {
-      potsynth_shc_free(shc);
-      snprintf(msg, sizeof(msg), "%s: %zu of %zu coefficients present", filename, nread, nlm);
-      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
-    }
+    return potsynth_message(msg, nmsg, POTSYNTH_EFILE, "%s:%zu: line too long", filename, *lineno);
+  else if (ferror(fp))
+    return potsynth_message(msg, nmsg, POTSYNTH_EFILE, "%s: read error after line %zu", filename, *lineno);
 
-  return shc;
+  return POTSYNTH_SUCCESS;
 }
 
 void
@@ -226,9 +248,7 @@ potsynth_shc_free(potsynth_shc * shc)
   if (shc == NULL)
     return; /* as free(NULL) */
 
-  if (shc->gh)
-    free(shc->gh);
-
+  free(shc->gh);
   free(shc);
 }
 
@@ -263,50 +283,4 @@ potsynth_mag_alloc_shc(const char * filename, const size_t lmax, const double a,
   potsynth_shc_free(shc);
 
   return w;
-}
-
-/*
-shc_read_line()
-  Read the next line which is not a comment or blank
-
-Inputs: fp     - file pointer
-        line   - (output) line, length POTSYNTH_SHC_LINE
-        lineno - (input/output) line number of the line read
-
-Return: 0 on success, -1 at end of file, 1 if a line is too long
-*/
-
-static int
-shc_read_line(FILE * fp, char * line, size_t * lineno)
-{
-  while (fgets(line, POTSYNTH_SHC_LINE, fp) != NULL)
-    {
-      const size_t len = strlen(line);
-
-      ++(*lineno);
-
-      if (len == POTSYNTH_SHC_LINE - 1 && line[len - 1] != '\n' && !feof(fp))
-        return 1;
-
-      if (line[0] == '#' || shc_is_blank(line))
-        continue;
-
-      return 0;
-    }
-
-  return -1;
-}
-
-static int
-shc_is_blank(const char * line)
-{
-  while (*line)
-    {
-      if (!isspace((unsigned char) *line))
-        return 0;
-
-      ++line;
-    }
-
-  return 1;
 }
