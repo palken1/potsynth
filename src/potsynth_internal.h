@@ -392,7 +392,8 @@ int potsynth_set_outputs(potsynth_workspace * w, const size_t nout, const double
 
 /* tensor.c */
 void potsynth_tensor_functionals(const size_t lmax, const double f, potsynth_functional * func, double * rfac);
-int potsynth_tensor_outputs(potsynth_workspace * w);
+void potsynth_shear_functionals(const size_t lmax, const double f, potsynth_functional * func, double * rfac);
+int potsynth_tensor_outputs(potsynth_workspace * w, const int shear);
 
 /* text.c */
 int potsynth_read_line(FILE * fp, char * line, const size_t size, const char comment, size_t * lineno);

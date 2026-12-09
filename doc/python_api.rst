@@ -51,8 +51,9 @@ Magnetic models
    :param options: see :ref:`python-options`
    :param quantities: any of ``"B"`` (the field :math:`B_r, B_\theta, B_\phi`, nT),
       ``"B_r"`` (the radial component alone), ``"B_h"`` (the horizontal components
-      :math:`B_\theta, B_\phi` alone) and ``"gradB"`` (the gradient tensor
-      :math:`\nabla\mathbf{B} = -\nabla\nabla V`, nT/km), as a list or a
+      :math:`B_\theta, B_\phi` alone), ``"gradB"`` (the gradient tensor
+      :math:`\nabla\mathbf{B} = -\nabla\nabla V`, nT/km) and ``"gradB_shear"`` (the
+      horizontal shear of the tensor, see :ref:`python-tensors`), as a list or a
       comma-separated string
 
    The set-up is done in the constructor. Choose :math:`[r_{\min}, r_{\max}]` as
@@ -67,7 +68,8 @@ Magnetic models
       :param phi: longitude in radians
       :returns: a named tuple with the requested quantities, each with the broadcast
          shape of the inputs: ``B_r``, ``B_theta``, ``B_phi`` (nT), then ``dB_rr``,
-         ``dB_rt``, ``dB_rp``, ``dB_tt``, ``dB_tp``, ``dB_pp`` (nT/km, spherical basis).
+         ``dB_rt``, ``dB_rp``, ``dB_tt``, ``dB_tp``, ``dB_pp``, ``dB_tt_minus_pp`` (nT/km,
+         spherical basis), each once.
          With ``quantities="B"`` it unpacks as ``Br, Btheta, Bphi = model(r, theta, phi)``.
 
       Inputs may be scalars or arrays of any broadcastable shapes. Points with a NaN
@@ -145,8 +147,9 @@ Gravity models
    :param quantities: any of ``"V"`` (potential, m\ :sup:`2`/s\ :sup:`2`), ``"g_r"``
       (radial acceleration, m/s\ :sup:`2`), ``"g_h"`` (horizontal acceleration
       :math:`g_\theta, g_\phi`), ``"g"`` (acceleration
-      :math:`g_r, g_\theta, g_\phi`, m/s\ :sup:`2`) and ``"T"`` (gravity gradient tensor,
-      s\ :sup:`-2`; :math:`1\ \mathrm{E} = 10^{-9}` s\ :sup:`-2`), as a list or a
+      :math:`g_r, g_\theta, g_\phi`, m/s\ :sup:`2`), ``"T"`` (gravity gradient tensor,
+      s\ :sup:`-2`; :math:`1\ \mathrm{E} = 10^{-9}` s\ :sup:`-2`) and ``"T_shear"`` (the
+      horizontal shear of the tensor, see :ref:`python-tensors`), as a list or a
       comma-separated string. Each quantity adds to the set-up time and memory of the
       fast method.
    :param float rmin: smallest radius (m) at which the model will be evaluated.
@@ -165,7 +168,8 @@ Gravity models
       :param phi: longitude in radians
       :returns: a named tuple with the requested quantities, in the order ``V``,
          ``g_r``, ``g_theta``, ``g_phi``, ``T_rr``, ``T_rt``, ``T_rp``, ``T_tt``,
-         ``T_tp``, ``T_pp``, each with the broadcast shape of the inputs.
+         ``T_tp``, ``T_pp``, ``T_tt_minus_pp``, each once and with the broadcast shape of
+         the inputs.
          :math:`g_r` is negative (toward the center) and :math:`g_\theta` is positive
          southwards.
 
@@ -239,12 +243,25 @@ For the recipes of :ref:`gravity-recipes` (see also :ref:`c-geodesy`).
    Normal gravity (m/s\ :sup:`2`) on the ellipsoid at geodetic latitude ``lat``
    (radians).
 
+.. _python-tensors:
+
 Gradient tensors
 ================
 
 ``MagModel(..., quantities="gradB")`` and ``GravModel(..., quantities="T")`` return the
 gradient tensor as six components in the spherical basis (see :ref:`gradient-tensor`).
-These functions convert them; all accept arrays of any broadcastable shapes.
+
+The quantities ``"T_shear"`` and ``"gradB_shear"`` give the horizontal shear of the
+tensor, alone or with it: ``T_tp`` and ``T_tt_minus_pp`` (``dB_tp`` and
+``dB_tt_minus_pp``), the difference :math:`T_{\theta\theta} - T_{\phi\phi}` as it is
+computed. For a gravity model with its central term, ``T_tt`` and ``T_pp`` are about 300
+times larger than their difference at satellite altitude, and ``T_tt - T_pp`` formed
+from the outputs carries their rounding, about :math:`4\times10^{-14}` of the largest
+shear; ``T_tt_minus_pp`` does not. Alone the shear takes two functionals in place of the
+five of the tensor.
+
+The following functions convert the six components; all accept arrays of any
+broadcastable shapes.
 
 .. code-block:: python
 

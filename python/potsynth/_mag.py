@@ -12,12 +12,13 @@ from . import _lib
 from ._lib import lib
 from ._core import _coefficients, _FieldModel, nlm, _options, OPTIONS_DOC, _quantity_flags, _raise, _range
 
-from ._lib import MAG_B, MAG_BH, MAG_BR, MAG_GRADB
+from ._lib import MAG_B, MAG_BH, MAG_BR, MAG_GRADB, MAG_SHEAR
 
 _TENSOR = ("dB_rr", "dB_rt", "dB_rp", "dB_tt", "dB_tp", "dB_pp")
 _QUANTITIES = {"B": (MAG_B, ("B_r", "B_theta", "B_phi")), "B_r": (MAG_BR, ("B_r",)),
-               "B_h": (MAG_BH, ("B_theta", "B_phi")), "gradB": (MAG_GRADB, _TENSOR)}
-_ORDER = ("B_r", "B_theta", "B_phi") + _TENSOR
+               "B_h": (MAG_BH, ("B_theta", "B_phi")), "gradB": (MAG_GRADB, _TENSOR),
+               "gradB_shear": (MAG_SHEAR, ("dB_tp", "dB_tt_minus_pp"))}
+_ORDER = ("B_r", "B_theta", "B_phi") + _TENSOR + ("dB_tt_minus_pp",)
 
 
 @dataclass
@@ -68,17 +69,18 @@ class MagModel(_FieldModel):
     mmax : maximum order (default lmax)
     a : reference radius in km (default 6371.2)
     quantities : any of "B" (field B_r, B_theta, B_phi, nT), "B_r" (radial component alone),
-                 "B_h" (horizontal components B_theta, B_phi alone) and "gradB" (gradient
-                 tensor grad B = -grad grad V, nT/km), as a list or a comma-separated
-                 string (default "B")
+                 "B_h" (horizontal components B_theta, B_phi alone), "gradB" (gradient
+                 tensor grad B = -grad grad V, nT/km) and "gradB_shear" (horizontal shear
+                 of the tensor: dB_tp and dB_tt_minus_pp, the difference dB_tt - dB_pp
+                 computed directly), as a list or a comma-separated string (default "B")
     rmin, rmax : radial range in km of the evaluation points (required by the fast
                  method; default: none, i.e. direct method only)
     """ + OPTIONS_DOC + """
     Calling the model with (r [km], theta [rad, colatitude], phi [rad]) returns a named
     tuple with the requested quantities, in the order B_r, B_theta, B_phi (nT), then
-    dB_rr, dB_rt, dB_rp, dB_tt, dB_tp, dB_pp (nT/km), each with the broadcast shape of
-    the inputs. model.outputs names them, and model.quantities holds the requested
-    quantities.
+    dB_rr, dB_rt, dB_rp, dB_tt, dB_tp, dB_pp, dB_tt_minus_pp (nT/km), each once and with
+    the broadcast shape of the inputs. model.outputs names them, and model.quantities
+    holds the requested quantities.
     """
 
     def __init__(self, gh, *, lmax=None, lmin=1, mmax=None, a=6371.2, rmin=None, rmax=None, quantities="B",

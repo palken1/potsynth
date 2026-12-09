@@ -185,6 +185,20 @@ has
 :py:func:`tensor_rtp_to_nec` and :py:func:`tensor_rtp_to_xyz` convert to
 North-East-Center and Earth-fixed Cartesian components.
 
+The diagonal components :math:`T_{\theta\theta}` and :math:`T_{\phi\phi}` are dominated
+by the central term, and are about 300 times larger than their difference at the altitude
+of GOCE. If the horizontal shear :math:`(T_{\theta\theta} - T_{\phi\phi},
+2T_{\theta\phi})` is needed to better than about :math:`4\times10^{-14}` of its largest
+value, request it directly rather than subtract the outputs:
+
+.. code-block:: python
+
+   m = potsynth.GravModel.from_gfc("model.gfc", lmax=300, quantities="T_shear",
+                                   rmin=6.55e6, rmax=6.65e6)
+   Ttp, D = m(r, theta, phi)            # T_tp and T_tt - T_pp
+
+``"T,T_shear"`` adds the difference to the six components at no cost.
+
 What is not included
 ====================
 

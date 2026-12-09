@@ -24,12 +24,15 @@ extern "C" {
 #endif
 
 /* quantities computed (bit flags); outputs are ordered B_r, B_theta, B_phi, then
- * the gradient tensor (rr, rt, rp, tt, tp, pp) */
+ * the gradient tensor (rr, rt, rp, tt, tp, pp), then the difference tt - pp; each output
+ * is given once */
 #define POTSYNTH_MAG_BR              (1 << 0) /* radial component B_r, nT */
 #define POTSYNTH_MAG_BH              (1 << 1) /* horizontal components (B_theta, B_phi), nT */
 #define POTSYNTH_MAG_B               (POTSYNTH_MAG_BR | POTSYNTH_MAG_BH) /* field (B_r, B_theta, B_phi) */
 #define POTSYNTH_MAG_GRADB           (1 << 2) /* gradient tensor grad B = -grad grad V, nT/km:
                                                  dB_rr, dB_rt, dB_rp, dB_tt, dB_tp, dB_pp */
+#define POTSYNTH_MAG_SHEAR           (1 << 3) /* horizontal shear of grad B (nT/km): dB_tp and the
+                                                 difference dB_tt - dB_pp, computed directly */
 
 /* static model read from a Swarm SHC file */
 typedef struct
@@ -52,8 +55,8 @@ typedef struct
  * at -m; copied. a, rmin, rmax and the radii of the points in km (a is usually
  * 6371.2); rmin, rmax as for potsynth_alloc(). quantities: POTSYNTH_MAG_xxx. The outputs
  * of potsynth_eval() are, in this order, those requested of B_r, B_theta, B_phi (nT) and
- * dB_rr, dB_rt, dB_rp, dB_tt, dB_tp, dB_pp (nT/km); potsynth_mag_nout() counts them (0:
- * invalid quantities). Free with potsynth_free() */
+ * dB_rr, dB_rt, dB_rp, dB_tt, dB_tp, dB_pp, dB_tt - dB_pp (nT/km); potsynth_mag_nout()
+ * counts them (0: invalid quantities). Free with potsynth_free() */
 POTSYNTH_API potsynth_workspace * potsynth_mag_alloc(const size_t lmin, const size_t lmax, const size_t mmax,
                                                      const double * gh, const double a,
                                                      const double rmin, const double rmax,

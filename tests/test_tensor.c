@@ -10,13 +10,17 @@
  *   gravity front-end for the same potential (grad B = -T)
  * - B and grad B evaluated together equal separate models (direct, bitwise)
  * - fast method against direct method for both front-ends, poles included
+ * - horizontal shear given directly (POTSYNTH_GRAV_SHEAR, POTSYNTH_MAG_SHEAR): against
+ *   40-digit reference values of T_tt - T_pp for an Earth-like model on a satellite
+ *   shell, where the difference of the outputs T_tt and T_pp is limited by their rounding
  * - output counts, NEC conversion, and Cartesian components that do not
  *   depend on the longitude given for a polar point
  */
 
-/* read a Hessian reference file (format of tests/gen_hessian_ref.py) */
+/* read a Hessian reference file (format of tests/gen_hessian_ref.py) with nrow rows of
+ * tensor values: 6, or 7 with the difference T_tt - T_pp */
 static int
-test_tensor_read(const char * file, size_t * L, size_t * n, double * a, double ** coef,
+test_tensor_read(const char * file, const size_t nrow, size_t * L, size_t * n, double * a, double ** coef,
                  double ** r, double ** theta, double ** phi, double ** T)
 {
   char filename[1024];
@@ -38,12 +42,12 @@ test_tensor_read(const char * file, size_t * L, size_t * n, double * a, double *
   *r = malloc(*n * sizeof(double));
   *theta = malloc(*n * sizeof(double));
   *phi = malloc(*n * sizeof(double));
-  *T = malloc(6 * *n * sizeof(double));
+  *T = malloc(nrow * *n * sizeof(double));
   ok = ok && fread(*coef, sizeof(double), nlm, fp) == nlm;
   ok = ok && fread(*r, sizeof(double), *n, fp) == *n;
   ok = ok && fread(*theta, sizeof(double), *n, fp) == *n;
   ok = ok && fread(*phi, sizeof(double), *n, fp) == *n;
-  ok = ok && fread(*T, sizeof(double), 6 * *n, fp) == 6 * *n;
+  ok = ok && fread(*T, sizeof(double), nrow * *n, fp) == nrow * *n;
   fclose(fp);
 
   return ok ? 0 : -1;
@@ -61,7 +65,7 @@ test_tensor_grav(void)
   potsynth_info info;
   double emax = 0.0, tmax = 0.0;
 
-  ps_test(test_tensor_read("hess_L24_s12.bin", &L, &n, &a, &coef, &r, &theta, &phi, &Tref) != 0,
+  ps_test(test_tensor_read("hess_L24_s12.bin", 6, &L, &n, &a, &coef, &r, &theta, &phi, &Tref) != 0,
           "tensor: read reference");
 
   /* V = GM/r sum (a/r)^l ... with GM = a = 1 is the reference potential */
@@ -181,7 +185,7 @@ test_tensor_mag(void)
   ps_test(memcmp(BT, B, 3 * n * sizeof(double)) != 0, "tensor: B unchanged with grad B (bitwise)");
   ps_test_int((int) potsynth_mag_nout(POTSYNTH_MAG_B | POTSYNTH_MAG_GRADB), 9, "tensor: mag nout B|GRADB");
   ps_test_int((int) potsynth_mag_nout(POTSYNTH_MAG_GRADB), 6, "tensor: mag nout GRADB");
-  ps_test_int((int) potsynth_mag_nout(POTSYNTH_MAG_GRADB << 1), 0, "tensor: mag nout invalid flag");
+  ps_test_int((int) potsynth_mag_nout(POTSYNTH_MAG_SHEAR << 1), 0, "tensor: mag nout invalid flag");
 
   /* same potential with the gravity front-end: C = g/sqrt(2l+1), GM = a^2 -> grad B = -T */
   for (l = 1; l <= L; ++l)
@@ -210,6 +214,40 @@ test_tensor_mag(void)
     }
 
   ps_test(e / tmax > 1.0e-13, "tensor: grad B = -T of the gravity front-end (error %.2e)", e / tmax);
+
+  /* the shear given directly: dB_tp and dB_tt - dB_pp, alone and after the tensor */
+  {
+    const int qall = POTSYNTH_MAG_B | POTSYNTH_MAG_GRADB | POTSYNTH_MAG_SHEAR;
+    double * BS = malloc(10 * n * sizeof(double));
+    double * S = malloc(2 * n * sizeof(double));
+    potsynth_workspace * ws = potsynth_mag_alloc(1, L, L, gh, a, rmin, rmax, POTSYNTH_MAG_SHEAR, &params);
+    potsynth_workspace * wa = potsynth_mag_alloc(1, L, L, gh, a, rmin, rmax, qall, &params);
+    potsynth_eval_workspace * ews = potsynth_eval_alloc(0, ws);
+    potsynth_eval_workspace * ewa = potsynth_eval_alloc(0, wa);
+
+    potsynth_eval(n, r, theta, phi, S, ews);
+    potsynth_eval(n, r, theta, phi, BS, ewa);
+
+    ps_test_int((int) potsynth_mag_nout(POTSYNTH_MAG_SHEAR), 2, "tensor: mag nout SHEAR");
+    ps_test_int((int) potsynth_mag_nout(qall), 10, "tensor: mag nout B|GRADB|SHEAR");
+    ps_test_int((int) potsynth_mag_nout(POTSYNTH_MAG_BH | POTSYNTH_MAG_SHEAR), 4, "tensor: mag nout BH|SHEAR");
+    ps_test(memcmp(BS, BT, 9 * n * sizeof(double)) != 0, "tensor: B, grad B unchanged with the shear (bitwise)");
+    ps_test(memcmp(S, BS + 7 * n, n * sizeof(double)) != 0 || memcmp(S + n, BS + 9 * n, n * sizeof(double)) != 0,
+            "tensor: mag SHEAR alone equals dB_tp and dB_tt - dB_pp of the full request (bitwise)");
+
+    e = 0.0;
+    for (i = 0; i < n; ++i)
+      e = fmax(e, fabs(BS[9 * n + i] - (BS[6 * n + i] - BS[8 * n + i])));
+
+    ps_test(e / tmax > 1.0e-14, "tensor: dB_tt - dB_pp given directly vs formed (error %.2e)", e / tmax);
+
+    potsynth_eval_free(ews);
+    potsynth_eval_free(ewa);
+    potsynth_free(ws);
+    potsynth_free(wa);
+    free(BS);
+    free(S);
+  }
 
   /* finite differences of B (covariant derivative formulas, B any vector field) */
   {
@@ -382,7 +420,7 @@ test_tensor_frames(void)
     ps_test(!ok, "tensor: rtp2nec mapping");
   }
 
-  if (test_tensor_read("hess_L8_s11.bin", &L, &n, &ar, &coef, &r, &theta, &phi, &Tref) != 0)
+  if (test_tensor_read("hess_L8_s11.bin", 6, &L, &n, &ar, &coef, &r, &theta, &phi, &Tref) != 0)
     {
       ps_test(1, "tensor: read reference for frames");
       return;
@@ -459,11 +497,142 @@ test_tensor_frames(void)
   free(Tref);
 }
 
+/* largest error of the shear (D, 2 T_tp), D = T_tt - T_pp, against reference values */
+static double
+test_shear_error(const size_t n, const double * D, const double * Ttp, const double * Dref,
+                 const double * Ttpref)
+{
+  double e = 0.0;
+  size_t i;
+
+  for (i = 0; i < n; ++i)
+    e = fmax(e, hypot(D[i] - Dref[i], 2.0 * (Ttp[i] - Ttpref[i])));
+
+  return e;
+}
+
+/* horizontal shear given directly: reference values, the difference of the outputs
+ * T_tt and T_pp, fast method at eps = 1e-14, magnetic front-end */
+static void
+test_tensor_shear(void)
+{
+  const int qT = POTSYNTH_GRAV_T, qS = POTSYNTH_GRAV_SHEAR;
+  size_t L, n, i, k;
+  double a, * coef, * r, * theta, * phi, * Tref;
+  const double * Dref, * Ttpref;
+  potsynth_parameters params = potsynth_default_parameters();
+  potsynth_workspace * w;
+  potsynth_eval_workspace * ew;
+  potsynth_info info;
+  double * T7, * T6, * S, * dif;
+  double smax = 0.0, rmin, rmax, e;
+
+  if (test_tensor_read("shear_L24_s13.bin", 7, &L, &n, &a, &coef, &r, &theta, &phi, &Tref) != 0)
+    {
+      ps_test(1, "shear: read reference");
+      return;
+    }
+
+  Ttpref = Tref + 4 * n;
+  Dref = Tref + 6 * n;
+  T7 = malloc(7 * n * sizeof(double));
+  T6 = malloc(6 * n * sizeof(double));
+  S = malloc(2 * n * sizeof(double));
+  dif = calloc(n, sizeof(double));
+
+  rmin = rmax = r[0];
+  for (i = 0; i < n; ++i)
+    {
+      smax = fmax(smax, hypot(Dref[i], 2.0 * Ttpref[i]));
+      rmin = fmin(rmin, r[i]);
+      rmax = fmax(rmax, r[i]);
+    }
+
+  ps_test_int((int) potsynth_grav_nout(qS), 2, "shear: grav nout SHEAR");
+  ps_test_int((int) potsynth_grav_nout(qT | qS), 7, "shear: grav nout T|SHEAR");
+  ps_test_int((int) potsynth_grav_nout(POTSYNTH_GRAV_G | qS), 5, "shear: grav nout G|SHEAR");
+
+  /* direct method: the tensor and the shear together */
+  params.method = POTSYNTH_METHOD_DIRECT;
+  w = potsynth_grav_alloc(0, L, L, coef, 1.0, 1.0, 0.0, 0.0, qT | qS, &params);
+  potsynth_get_info(&info, w);
+  ps_test(info.nfunc != 5 || info.nout != 7, "shear: T|SHEAR uses 5 functionals for 7 outputs");
+  ew = potsynth_eval_alloc(0, w);
+  potsynth_eval(n, r, theta, phi, T7, ew);
+  potsynth_eval_free(ew);
+  potsynth_free(w);
+
+  w = potsynth_grav_alloc(0, L, L, coef, 1.0, 1.0, 0.0, 0.0, qT, &params);
+  ew = potsynth_eval_alloc(0, w);
+  potsynth_eval(n, r, theta, phi, T6, ew);
+  potsynth_eval_free(ew);
+  potsynth_free(w);
+
+  ps_test(memcmp(T7, T6, 6 * n * sizeof(double)) != 0, "shear: T unchanged with the shear (bitwise)");
+
+  /* the output T_tt - T_pp is accurate to rounding; the difference of the outputs T_tt
+   * and T_pp, each about 300 times larger, is not */
+  e = test_shear_error(n, T7 + 6 * n, T7 + 4 * n, Dref, Ttpref) / smax;
+  ps_test(e > 5.0e-15, "shear: T_tt - T_pp given directly vs reference (error %.2e)", e);
+
+  for (i = 0; i < n; ++i)
+    dif[i] = T7[3 * n + i] - T7[5 * n + i];
+
+  e = test_shear_error(n, dif, T7 + 4 * n, Dref, Ttpref) / smax;
+  ps_test(!(e > 1.0e-14), "shear: T_tt - T_pp formed from the outputs has their rounding (error %.2e)", e);
+
+  /* the shear alone: two functionals, T_tp then T_tt - T_pp */
+  w = potsynth_grav_alloc(0, L, L, coef, 1.0, 1.0, 0.0, 0.0, qS, &params);
+  potsynth_get_info(&info, w);
+  ps_test(info.nfunc != 2 || info.nout != 2, "shear: SHEAR uses 2 functionals for 2 outputs");
+  ew = potsynth_eval_alloc(0, w);
+  potsynth_eval(n, r, theta, phi, S, ew);
+  potsynth_eval_free(ew);
+  potsynth_free(w);
+
+  ps_test(memcmp(S, T7 + 4 * n, n * sizeof(double)) != 0 || memcmp(S + n, T7 + 6 * n, n * sizeof(double)) != 0,
+          "shear: SHEAR alone equals T_tp and T_tt - T_pp of T|SHEAR (bitwise)");
+
+  /* fast method at eps = 1e-14 on the shell: the shear is within eps of the reference */
+  params.method = POTSYNTH_METHOD_FAST;
+  params.eps = 1.0e-14;
+
+  for (k = 0; k < 2; ++k)
+    {
+      const int q = (k == 0) ? qS : (qT | qS);
+
+      w = potsynth_grav_alloc(0, L, L, coef, 1.0, 1.0, rmin, rmax, q, &params);
+      ew = potsynth_eval_alloc(0, w);
+      potsynth_eval(n, r, theta, phi, T7, ew);
+
+      if (k == 0)
+        e = test_shear_error(n, T7 + n, T7, Dref, Ttpref) / smax;
+      else
+        e = test_shear_error(n, T7 + 6 * n, T7 + 4 * n, Dref, Ttpref) / smax;
+
+      ps_test(e > 1.0e-14, "shear: fast method at eps = 1e-14, %s (error %.2e)", (k == 0) ? "SHEAR" : "T|SHEAR", e);
+
+      potsynth_eval_free(ew);
+      potsynth_free(w);
+    }
+
+  free(coef);
+  free(r);
+  free(theta);
+  free(phi);
+  free(Tref);
+  free(T7);
+  free(T6);
+  free(S);
+  free(dif);
+}
+
 static void
 test_tensor(void)
 {
   test_tensor_grav();
   test_tensor_mag();
   test_tensor_fast();
+  test_tensor_shear();
   test_tensor_frames();
 }

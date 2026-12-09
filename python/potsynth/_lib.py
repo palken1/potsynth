@@ -38,9 +38,9 @@ THETA_P, THETA_DP, THETA_PSIN, THETA_S2A, THETA_S2B = 0, 1, 2, 3, 4
 
 # quantity flags of the front-ends (potsynth_mag.h, potsynth_grav.h, potsynth_vsh.h): a
 # vector is the union of its radial and its horizontal part
-MAG_BR, MAG_BH, MAG_GRADB = 1 << 0, 1 << 1, 1 << 2
+MAG_BR, MAG_BH, MAG_GRADB, MAG_SHEAR = 1 << 0, 1 << 1, 1 << 2, 1 << 3
 MAG_B = MAG_BR | MAG_BH
-GRAV_V, GRAV_GR, GRAV_GH, GRAV_T = 1 << 0, 1 << 1, 1 << 2, 1 << 3
+GRAV_V, GRAV_GR, GRAV_GH, GRAV_T, GRAV_SHEAR = 1 << 0, 1 << 1, 1 << 2, 1 << 3, 1 << 4
 GRAV_G = GRAV_GR | GRAV_GH
 VSH_VR, VSH_VH, VSH_DIV, VSH_CURL = 1 << 0, 1 << 1, 1 << 2, 1 << 3
 VSH_V = VSH_VR | VSH_VH

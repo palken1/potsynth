@@ -36,11 +36,24 @@ Return: number of outputs (0 if quantities is invalid)
 size_t
 potsynth_mag_nout(const int quantities)
 {
-  if (quantities <= 0 || (quantities & ~(POTSYNTH_MAG_B | POTSYNTH_MAG_GRADB)))
+  size_t n = 0;
+
+  if (quantities <= 0 || (quantities & ~(POTSYNTH_MAG_B | POTSYNTH_MAG_GRADB | POTSYNTH_MAG_SHEAR)))
     return 0;
 
-  return ((quantities & POTSYNTH_MAG_BR) ? 1 : 0) + ((quantities & POTSYNTH_MAG_BH) ? 2 : 0) +
-         ((quantities & POTSYNTH_MAG_GRADB) ? 6 : 0);
+  if (quantities & POTSYNTH_MAG_BR)
+    ++n;
+
+  if (quantities & POTSYNTH_MAG_BH)
+    n += 2;
+
+  if (quantities & POTSYNTH_MAG_GRADB)
+    n += 6;
+
+  if (quantities & POTSYNTH_MAG_SHEAR)
+    n += (quantities & POTSYNTH_MAG_GRADB) ? 1 : 2; /* dB_tp is an output of the tensor */
+
+  return n;
 }
 
 /*
@@ -56,7 +69,7 @@ Inputs: lmin       - minimum SH degree (>= 1)
         a          - reference radius (km)
         rmin       - minimum radius of evaluation points (km), fast method
         rmax       - maximum radius of evaluation points (km), fast method
-        quantities - POTSYNTH_MAG_xxx flags (BR, BH, B = BR | BH, GRADB)
+        quantities - POTSYNTH_MAG_xxx flags (BR, BH, B = BR | BH, GRADB, SHEAR)
         params     - parameters, or NULL for defaults
 
 Return: pointer to workspace, or NULL on error
@@ -65,11 +78,13 @@ Notes:
 1) Evaluate with potsynth_eval(); the outputs are, in this order and as
 selected by quantities: B_r (POTSYNTH_MAG_BR), B_theta, B_phi (POTSYNTH_MAG_BH)
 (nT), then the gradient tensor
-dB_rr, dB_rt, dB_rp, dB_tt, dB_tp, dB_pp (nT/km), out[k*n + i]. All are
-finite and correct at the poles (the theta and phi components there refer to
-the local frame defined by phi)
+dB_rr, dB_rt, dB_rp, dB_tt, dB_tp, dB_pp (nT/km, POTSYNTH_MAG_GRADB), then
+dB_tt - dB_pp (POTSYNTH_MAG_SHEAR, which gives dB_tp as well; each output is given
+once), out[k*n + i]. All are finite and correct at the poles (the theta and phi
+components there refer to the local frame defined by phi)
 
-2) The tensor is symmetric and traceless; it is computed from five functionals
+2) The tensor is symmetric and traceless; it is computed from five functionals, and
+its horizontal shear alone from two of them
 */
 
 potsynth_workspace *
@@ -79,6 +94,7 @@ potsynth_mag_alloc(const size_t lmin, const size_t lmax, const size_t mmax, cons
 {
   const size_t L1 = lmax + 1;
   const int wantT = (quantities & POTSYNTH_MAG_GRADB) != 0;
+  const int wantS = (quantities & POTSYNTH_MAG_SHEAR) != 0;
   potsynth_functional func[3 + 5]; /* B_r, B_theta, B_phi and the tensor */
   potsynth_workspace * w;
   double * coef, * rfac;
@@ -160,11 +176,17 @@ potsynth_mag_alloc(const size_t lmin, const size_t lmax, const size_t mmax, cons
       }
   }
 
-  /* grad B = -grad grad V, V = a sum (a/r)^(l+1) ...: scale -a/a^2 */
+  /* grad B = -grad grad V, V = a sum (a/r)^(l+1) ...: scale -a/a^2; the shear is part
+   * of the tensor, and takes two functionals alone */
   if (wantT)
     {
       potsynth_tensor_functionals(lmax, -1.0 / a, func + nfunc, rfac);
       nfunc += 5;
+    }
+  else if (wantS)
+    {
+      potsynth_shear_functionals(lmax, -1.0 / a, func + nfunc, rfac);
+      nfunc += 2;
     }
 
   w = potsynth_alloc(lmin, lmax, mmax, coef, a, rmin, rmax, nfunc, func, params);
@@ -172,7 +194,7 @@ potsynth_mag_alloc(const size_t lmin, const size_t lmax, const size_t mmax, cons
   free(coef);
   free(rfac);
 
-  if (w != NULL && wantT && potsynth_tensor_outputs(w) != POTSYNTH_SUCCESS)
+  if (w != NULL && wantT && potsynth_tensor_outputs(w, wantS) != POTSYNTH_SUCCESS)
     {
       potsynth_free(w);
       return NULL; /* reported by potsynth_tensor_outputs() */

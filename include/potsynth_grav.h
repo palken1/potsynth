@@ -25,7 +25,8 @@ extern "C" {
 #endif
 
 /* quantities computed (bit flags); outputs are ordered V, g_r, g_theta, g_phi, then the
- * gradient tensor (rr, rt, rp, tt, tp, pp) */
+ * gradient tensor (rr, rt, rp, tt, tp, pp), then the difference tt - pp; each output is
+ * given once */
 #define POTSYNTH_GRAV_V              (1 << 0) /* potential V (m^2/s^2) */
 #define POTSYNTH_GRAV_GR             (1 << 1) /* radial acceleration g_r = dV/dr (m/s^2) */
 #define POTSYNTH_GRAV_GH             (1 << 2) /* horizontal acceleration (g_theta, g_phi) (m/s^2) */
@@ -33,6 +34,9 @@ extern "C" {
                                                  g_phi) = grad V */
 #define POTSYNTH_GRAV_T              (1 << 3) /* gravity gradient tensor T = grad grad V (1/s^2;
                                                  1 E = 1e-9/s^2): T_rr, T_rt, T_rp, T_tt, T_tp, T_pp */
+#define POTSYNTH_GRAV_SHEAR          (1 << 4) /* horizontal shear of T (1/s^2): T_tp and the difference
+                                                 T_tt - T_pp, computed directly (the difference of the
+                                                 outputs T_tt and T_pp is limited by their rounding) */
 
 /* static model read from an ICGEM .gfc file */
 typedef struct
@@ -71,8 +75,9 @@ POTSYNTH_API extern const potsynth_ellipsoid potsynth_grs80; /* GRS80: a = 63781
  * S_lm at -m; copied. SI units: GM in m^3/s^2; a, rmin, rmax and the radii of the points
  * in m; rmin, rmax as for potsynth_alloc(). quantities: POTSYNTH_GRAV_xxx. The outputs of
  * potsynth_eval() are, in this order, those requested of V (m^2/s^2), g_r, g_theta, g_phi
- * (m/s^2) and T_rr, T_rt, T_rp, T_tt, T_tp, T_pp (1/s^2); potsynth_grav_nout() counts
- * them (0: invalid quantities). No centrifugal term. Free with potsynth_free() */
+ * (m/s^2) and T_rr, T_rt, T_rp, T_tt, T_tp, T_pp, T_tt - T_pp (1/s^2);
+ * potsynth_grav_nout() counts them (0: invalid quantities). No centrifugal term. Free
+ * with potsynth_free() */
 POTSYNTH_API potsynth_workspace * potsynth_grav_alloc(const size_t lmin, const size_t lmax, const size_t mmax,
                                                       const double * coef, const double GM, const double a,
                                                       const double rmin, const double rmax,

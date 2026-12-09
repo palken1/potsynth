@@ -764,6 +764,15 @@ So the five functionals :math:`T_{rr}, T_{r\theta}, T_{r\phi}, D, T_{\theta\phi}
 whole tensor. The first three use the existing operators :math:`\bar{P}`,
 :math:`d\bar{P}/d\theta` and :math:`\bar{P}/\sin\theta`.
 
+The pair :math:`(D, T_{\theta\phi})` is the horizontal shear of the tensor. For a gravity
+model with its central term, :math:`T_{\theta\theta}` and :math:`T_{\phi\phi}` are close
+to :math:`-GM/r^3`, about 300 times larger than :math:`D` at satellite altitude. Each is
+rounded to double precision when it is returned, so that their difference gives :math:`D`
+only to about :math:`4\times10^{-14}` of the largest shear, whatever the method. The
+front-ends therefore also return :math:`D` itself, alone or with the tensor
+(:c:macro:`POTSYNTH_GRAV_SHEAR`, :c:macro:`POTSYNTH_MAG_SHEAR`; ``"T_shear"`` and
+``"gradB_shear"`` in Python), at no cost when the tensor is requested.
+
 **Removing the divisions by** :math:`\sin\theta`. :math:`\mathcal{A}` and
 :math:`\mathcal{B}` contain :math:`1/\sin\theta` and :math:`1/\sin^2\theta`, but the
 tensor itself is bounded everywhere. The divisions are only apparent. Every

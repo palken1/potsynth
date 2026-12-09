@@ -32,6 +32,11 @@ horizontal tensor).
 - Gravitational potential, acceleration and gradient tensor from fully normalized
   coefficients; reader for ICGEM `.gfc` files; reference ellipsoids, geodetic coordinates,
   normal field and normal gravity.
+- The horizontal shear of a gradient tensor, T_tp and T_tt - T_pp, as outputs of their
+  own, alone (two functionals in place of five) or with the tensor. For a gravity model
+  on a satellite shell, T_tt and T_pp are each about 300 times larger than their
+  difference, and the difference of these two outputs has a rounding floor of about
+  4e-14 of the largest shear; the output T_tt - T_pp does not.
 - Vector fields given by vector spherical harmonic coefficients, with their surface
   divergence and curl.
 - General models: linear functionals of a potential, several coefficient sets with outputs
@@ -65,9 +70,6 @@ horizontal tensor).
   degree 2190.
 - The accuracy which can be reached is limited by double precision: in our tests, 1e-12 at
   all altitudes, including the topographic surface, and 1e-13 on satellite shells.
-- The horizontal shear of a gravity gradient tensor, (T_tt - T_pp, 2 T_tp), formed from
-  the outputs has a rounding floor of about 4e-14 of its largest value on a satellite
-  shell, because T_tt and T_pp are each much larger than their difference.
 - A model file is in the byte order of the machine which wrote it, does not hold the
   coefficients, and cannot be changed after it is read.
 - The wheels for macOS are built without OpenMP and use one thread.

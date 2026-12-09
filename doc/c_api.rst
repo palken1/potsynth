@@ -304,8 +304,18 @@ Magnetic front-end
    spherical basis (see :ref:`gradient-tensor`). The tensor is symmetric and traceless;
    it is computed from five functionals.
 
+.. c:macro:: POTSYNTH_MAG_SHEAR
+
+   The horizontal shear of the gradient tensor (nT/km): :math:`\partial B_{\theta\phi}`
+   and the difference :math:`\partial B_{\theta\theta} - \partial B_{\phi\phi}`, which
+   is computed directly (see :c:macro:`POTSYNTH_GRAV_SHEAR`). Alone it takes two
+   functionals.
+
 The flags are combined with ``|``. The outputs are in the order :math:`B_r, B_\theta,
-B_\phi`, then the six tensor components, restricted to those requested. At the poles,
+B_\phi`, then the six tensor components, then the difference
+:math:`\partial B_{\theta\theta} - \partial B_{\phi\phi}`, restricted to those
+requested; :math:`\partial B_{\theta\phi}`, which the tensor and the shear share, is
+given once. At the poles,
 the :math:`\theta` and :math:`\phi` components refer to the local frame defined by
 the longitude of the point; :c:func:`potsynth_tensor_rtp2xyz` gives components that are
 unique there.
@@ -447,8 +457,20 @@ set-up.
    T_{r\theta}, T_{r\phi}, T_{\theta\theta}, T_{\theta\phi}, T_{\phi\phi}` in the
    spherical basis (see :ref:`gradient-tensor`), computed from five functionals.
 
+.. c:macro:: POTSYNTH_GRAV_SHEAR
+
+   The horizontal shear of the tensor (s\ :sup:`-2`): :math:`T_{\theta\phi}` and the
+   difference :math:`T_{\theta\theta} - T_{\phi\phi}`, which is computed directly.
+   With the central term of a gravity model, :math:`T_{\theta\theta}` and
+   :math:`T_{\phi\phi}` are about 300 times larger than their difference at satellite
+   altitude, and the difference of these two outputs carries their rounding, about
+   :math:`4\times10^{-14}` of the largest shear. The output of this flag does not (see
+   :ref:`gradient-tensor`). Alone the flag takes two functionals in place of five.
+
 The flags are combined with ``|``. The outputs are in the order :math:`V, g_r,
-g_\theta, g_\phi`, then the six tensor components, restricted to those requested. Each
+g_\theta, g_\phi`, then the six tensor components, then the difference
+:math:`T_{\theta\theta} - T_{\phi\phi}`, restricted to those requested;
+:math:`T_{\theta\phi}`, which the tensor and the shear share, is given once. Each
 functional adds to the set-up time and grid memory of the fast method, so request only
 what is needed: for example :c:macro:`POTSYNTH_GRAV_GR` alone for radial gravity.
 
@@ -722,6 +744,8 @@ The front-ends provide the gradient tensor directly (:c:macro:`POTSYNTH_MAG_GRAD
      - 1
 
 with :math:`T_{\theta\theta} = (-T_{rr} + D)/2` and :math:`T_{\phi\phi} = (-T_{rr} - D)/2`.
+The last two functionals are the horizontal shear, and a model which defines them returns
+:math:`D` as it is computed.
 
 .. c:function:: potsynth_workspace * potsynth_alloc(const size_t lmin, const size_t lmax, const size_t mmax, const double * coef, const double a, const double rmin, const double rmax, const size_t nfunc, const potsynth_functional * func, const potsynth_parameters * params)
 

@@ -262,7 +262,7 @@ Inputs: filename   - SHC file
         a          - reference radius (km), usually 6371.2
         rmin       - minimum radius of evaluation points (km), fast method
         rmax       - maximum radius of evaluation points (km), fast method
-        quantities - POTSYNTH_MAG_xxx flags (B, GRADB)
+        quantities - POTSYNTH_MAG_xxx flags
         params     - parameters, or NULL for defaults
 
 Return: pointer to workspace, or NULL on error

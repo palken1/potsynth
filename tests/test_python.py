@@ -240,6 +240,18 @@ def test_hessian():
         check(g.outputs == ("T_rr", "T_rt", "T_rp", "T_tt", "T_tp", "T_pp"), "GravModel T names")
         check(rel_err(np.array(out), T) < (1e-13 if method == "direct" else 1e-11),
               f"GravModel T vs reference, {method} ({rel_err(np.array(out), T):.2e})")
+        # the shear: T_tp and T_tt - T_pp, each output once, alone and with the tensor
+        gs = potsynth.GravModel(coef, 1.0, 1.0, lmax=L, quantities="T,T_shear", rmin=1.0, rmax=1.3,
+                                method=method, eps=1e-12)
+        s1 = potsynth.GravModel(coef, 1.0, 1.0, lmax=L, quantities="T_shear", rmin=1.0, rmax=1.3,
+                                method=method, eps=1e-12)
+        fs, f1 = gs(r, th, ph), s1(r, th, ph)
+        tol = 1e-13 if method == "direct" else 1e-11
+        check(gs.outputs == g.outputs + ("T_tt_minus_pp",) and s1.outputs == ("T_tp", "T_tt_minus_pp")
+              and gs.info["nfunc"] == 5 and s1.info["nfunc"] == 2, f"GravModel T_shear names, {method}")
+        check(all(np.array_equal(x, y) for x, y in zip(fs[:6], out)), f"GravModel T unchanged with T_shear, {method}")
+        check(rel_err(fs.T_tt_minus_pp, T[3] - T[5]) < tol and rel_err(f1.T_tt_minus_pp, T[3] - T[5]) < tol
+              and rel_err(f1.T_tp, T[4]) < tol, f"GravModel T_shear vs reference, {method}")
 
     # MagModel gradB = -T of the same potential (gh = C sqrt(2l+1), GM = a^2)
     am = 1.3
@@ -252,6 +264,12 @@ def test_hessian():
           "MagModel B,gradB names")
     check(rel_err(np.array(fm[3:]), -np.array(fg)) < 1e-13, "MagModel gradB = -GravModel T")
     check(mm.info["nout"] == 9 and mm.info["nfunc"] == 8, "MagModel B,gradB info nout/nfunc")
+    ms = potsynth.MagModel(gh, lmax=L, a=am, quantities="gradB_shear,B_r", method="direct")
+    fsh = ms(r * am, th, ph)
+    check(ms.outputs == ("B_r", "dB_tp", "dB_tt_minus_pp") and ms.quantities == ("gradB_shear", "B_r"),
+          "MagModel gradB_shear names")
+    check(np.array_equal(fsh.dB_tp, fm.dB_tp) and rel_err(fsh.dB_tt_minus_pp, fm.dB_tt - fm.dB_pp) < 1e-13,
+          "MagModel gradB_shear values")
     Br, Bt, Bp = potsynth.MagModel(gh, lmax=L, a=am, method="direct")(r * am, th, ph)
     check(np.array_equal(Br, fm.B_r) and np.array_equal(Bp, fm.B_phi), "MagModel B unchanged with gradB")
 

@@ -88,7 +88,9 @@ copied at set-up.
 **Outputs.** Their order is fixed and follows from the requested quantities: for the
 magnetic front-end :math:`B_r, B_\theta, B_\phi`, then the six tensor components
 :math:`(rr, r\theta, r\phi, \theta\theta, \theta\phi, \phi\phi)`; for gravity
-:math:`V, g_r, g_\theta, g_\phi`, then the tensor. In Python a call returns a named tuple
+:math:`V, g_r, g_\theta, g_\phi`, then the tensor. The horizontal shear of a tensor can
+be requested as well: it adds the difference :math:`\theta\theta - \phi\phi` after the
+tensor (see :ref:`gradient-tensor`). In Python a call returns a named tuple
 (``field.B_r``, ``field.g_theta``, ...), and ``model.outputs`` lists the names. In C,
 :c:func:`potsynth_eval` writes output by output, ``out[k*n + i]``, and
 :c:func:`potsynth_eval_rows` point by point, ``out[i*nout + k]``.

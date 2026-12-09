@@ -13,12 +13,13 @@ from . import _lib
 from ._lib import lib
 from ._core import _coefficients, _FieldModel, nlm, _options, OPTIONS_DOC, _quantity_flags, _raise, _range
 
-from ._lib import GRAV_G, GRAV_GH, GRAV_GR, GRAV_T, GRAV_V
+from ._lib import GRAV_G, GRAV_GH, GRAV_GR, GRAV_SHEAR, GRAV_T, GRAV_V
 
 _TENSOR = ("T_rr", "T_rt", "T_rp", "T_tt", "T_tp", "T_pp")
 _QUANTITIES = {"V": (GRAV_V, ("V",)), "g_r": (GRAV_GR, ("g_r",)), "g_h": (GRAV_GH, ("g_theta", "g_phi")),
-               "g": (GRAV_G, ("g_r", "g_theta", "g_phi")), "T": (GRAV_T, _TENSOR)}
-_ORDER = ("V", "g_r", "g_theta", "g_phi") + _TENSOR
+               "g": (GRAV_G, ("g_r", "g_theta", "g_phi")), "T": (GRAV_T, _TENSOR),
+               "T_shear": (GRAV_SHEAR, ("T_tp", "T_tt_minus_pp"))}
+_ORDER = ("V", "g_r", "g_theta", "g_phi") + _TENSOR + ("T_tt_minus_pp",)
 
 
 @dataclass
@@ -78,17 +79,23 @@ class GravModel(_FieldModel):
     mmax : maximum order (default lmax)
     quantities : any of "V" (potential, m^2/s^2), "g_r" (radial acceleration, m/s^2),
                  "g_h" (horizontal acceleration g_theta, g_phi), "g" (acceleration g_r,
-                 g_theta, g_phi, m/s^2) and "T" (gradient tensor
-                 T_rr, T_rt, T_rp, T_tt, T_tp, T_pp, 1/s^2; 1 E = 1e-9/s^2), as a list or a
-                 comma-separated string (default "V,g")
+                 g_theta, g_phi, m/s^2), "T" (gradient tensor
+                 T_rr, T_rt, T_rp, T_tt, T_tp, T_pp, 1/s^2; 1 E = 1e-9/s^2) and "T_shear"
+                 (horizontal shear of the tensor: T_tp and T_tt_minus_pp, the difference
+                 T_tt - T_pp computed directly), as a list or a comma-separated string
+                 (default "V,g")
     rmin, rmax : radial range in m of the evaluation points (required by the fast
                  method; default: none, i.e. direct method only)
     """ + OPTIONS_DOC + """
     Calling the model with (r [m], theta [rad, colatitude], phi [rad]) returns a named
     tuple with the requested quantities in the order V, g_r, g_theta, g_phi, T_rr, ...,
-    T_pp, each with the broadcast shape of the inputs. g = grad V: g_r is negative (toward the center)
-    and g_theta is positive southwards. model.outputs names the outputs, and
-    model.quantities holds the requested quantities.
+    T_pp, T_tt_minus_pp, each once and with the broadcast shape of the inputs. g = grad V:
+    g_r is negative (toward the center) and g_theta is positive southwards. model.outputs
+    names the outputs, and model.quantities holds the requested quantities.
+
+    With the central term, T_tt and T_pp are much larger than their difference (about 300
+    times at satellite altitude), and T_tt - T_pp formed from the outputs carries their
+    rounding; T_tt_minus_pp does not.
     """
 
     def __init__(self, coef, GM, a, *, lmax=None, lmin=0, mmax=None, quantities="V,g", rmin=None, rmax=None,

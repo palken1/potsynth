@@ -5,7 +5,10 @@
  * functionals, and the outputs of a model that ends with them
  *
  * The tensor is symmetric and without trace, so that five functionals give its six
- * components (rr, rt, rp, tt, tp, pp).
+ * components (rr, rt, rp, tt, tp, pp). Two of the five are its horizontal shear,
+ * (T_tt - T_pp, T_tp), which the front-ends also give as it is: T_tt and T_pp are
+ * formed from T_rr and the difference, and where they are much larger than the
+ * difference (a gravity model with its central term) their rounding hides it.
  *
  * Copyright (C) 2026 Patrick Alken and Johnathan Burchill, BSD 3-Clause License
  */
@@ -63,23 +66,48 @@ potsynth_tensor_functionals(const size_t lmax, const double f, potsynth_function
 }
 
 /*
+potsynth_shear_functionals()
+  Define the two functionals of the horizontal shear alone, in the order of the
+outputs: T_tp, then D = T_tt - T_pp (see potsynth_tensor_functionals())
+
+Inputs: lmax - maximum SH degree
+        f    - scale factor
+        func - (output) 2 functionals
+        rfac - (output) per-degree factors referenced by func, length lmax+1
+*/
+
+void
+potsynth_shear_functionals(const size_t lmax, const double f, potsynth_functional * func, double * rfac)
+{
+  size_t l;
+
+  for (l = 0; l <= lmax; ++l)
+    rfac[l] = f;
+
+  func[0] = (potsynth_functional) { 3, rfac, POTSYNTH_THETA_S2B, 1 }; /* T_tp */
+  func[1] = (potsynth_functional) { 3, rfac, POTSYNTH_THETA_S2A, 0 }; /* T_tt - T_pp */
+}
+
+/*
 potsynth_tensor_outputs()
   Define the outputs of a model whose last five functionals are those of
 potsynth_tensor_functionals(): the functionals before them, then the six tensor
 components (rr, rt, rp, tt, tp, pp), with T_tt = (-T_rr + D)/2 and
-T_pp = (-T_rr - D)/2 (zero trace)
+T_pp = (-T_rr - D)/2 (zero trace), then D itself if the shear is requested
 
-Inputs: w - workspace
+Inputs: w     - workspace
+        shear - 1 to add the output D = T_tt - T_pp
 
 Return: success or error
 */
 
 int
-potsynth_tensor_outputs(potsynth_workspace * w)
+potsynth_tensor_outputs(potsynth_workspace * w, const int shear)
 {
   const size_t nfunc = w->nfunc;
+  const size_t nout = nfunc + (shear ? 2 : 1);
   const size_t c0 = nfunc - 5; /* first tensor functional */
-  double * map = calloc((nfunc + 1) * nfunc, sizeof(double));
+  double * map = calloc(nout * nfunc, sizeof(double));
   double * t = map + c0 * nfunc; /* rows of the tensor components */
   size_t k;
   int status;
@@ -101,7 +129,10 @@ potsynth_tensor_outputs(potsynth_workspace * w)
   t[5 * nfunc + c0] = -0.5;
   t[5 * nfunc + c0 + 3] = -0.5;
 
-  status = potsynth_set_outputs(w, nfunc + 1, map);
+  if (shear)
+    t[6 * nfunc + c0 + 3] = 1.0;
+
+  status = potsynth_set_outputs(w, nout, map);
   free(map);
 
   return status;

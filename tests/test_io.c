@@ -115,6 +115,9 @@ test_io(void)
   test_io_roundtrip("gravity",
                     potsynth_grav_alloc(0, L, L, cf, 3.986e5, a, rmin, rmax, POTSYNTH_GRAV_V | POTSYNTH_GRAV_G, &params),
                     NULL, rmin, rmax, 0.0, M_PI);
+  test_io_roundtrip("gravity gradient and shear",
+                    potsynth_grav_alloc(0, L, L, cf, 3.986e5, a, rmin, rmax, POTSYNTH_GRAV_T | POTSYNTH_GRAV_SHEAR, &params),
+                    NULL, rmin, rmax, 0.0, M_PI);
 
   params.theta_min = 0.4;
   params.theta_max = 2.9;
