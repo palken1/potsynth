@@ -558,8 +558,8 @@ All model classes accept these keyword arguments:
 ``nthreads``
    OpenMP threads; 0 means all.
 ``sigma``, ``w``, ``rank_tol``
-   Expert overrides of the oversampling factor, the window width and the radial SVD
-   tolerance; 0 means automatic.
+   Expert overrides of the oversampling factor, the window width and the tolerance of the
+   bound of the radial error; 0 means automatic.
 ``chunk``
    Points sorted and evaluated together; 0 means the default (one point per 256 bytes of
    grid, at least 262144).

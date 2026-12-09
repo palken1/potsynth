@@ -10,27 +10,14 @@ import numpy as np
 
 from . import _lib
 from ._lib import lib
-from ._core import (OPTIONS_DOC, _coefficients, _Evaluator, _options, _quantity_list, _raise, _range,
-                    _result_type, nlm)
+from ._core import _coefficients, _FieldModel, nlm, _options, OPTIONS_DOC, _quantity_flags, _raise, _range
 
 from ._lib import MAG_B, MAG_BH, MAG_BR, MAG_GRADB
 
-_MAG_QUANTITIES = {"B": MAG_B, "B_r": MAG_BR, "B_h": MAG_BH, "gradB": MAG_GRADB}
-
-
-def _mag_flags(quantities):
-    if isinstance(quantities, str):
-        quantities = [q.strip() for q in quantities.split(",")]
-    flags = 0
-    for q in quantities:
-        if q not in _MAG_QUANTITIES:
-            raise ValueError(f"unknown quantity {q!r}; use 'B', 'B_r', 'B_h' or 'gradB'")
-        flags |= _MAG_QUANTITIES[q]
-    if flags == 0:
-        raise ValueError("no quantities requested")
-    names = (["B_r"] if flags & MAG_BR else []) + (["B_theta", "B_phi"] if flags & MAG_BH else []) + \
-            (["dB_rr", "dB_rt", "dB_rp", "dB_tt", "dB_tp", "dB_pp"] if flags & MAG_GRADB else [])
-    return flags, names
+_TENSOR = ("dB_rr", "dB_rt", "dB_rp", "dB_tt", "dB_tp", "dB_pp")
+_QUANTITIES = {"B": (MAG_B, ("B_r", "B_theta", "B_phi")), "B_r": (MAG_BR, ("B_r",)),
+               "B_h": (MAG_BH, ("B_theta", "B_phi")), "gradB": (MAG_GRADB, _TENSOR)}
+_ORDER = ("B_r", "B_theta", "B_phi") + _TENSOR
 
 
 @dataclass
@@ -66,7 +53,7 @@ def read_shc(filename, lmax=0):
         lib.potsynth_shc_free(ptr)
 
 
-class MagModel(_Evaluator):
+class MagModel(_FieldModel):
     """Internal magnetic field model (IGRF, CHAOS, lithospheric models...).
 
     Parameters
@@ -96,7 +83,7 @@ class MagModel(_Evaluator):
 
     def __init__(self, gh, *, lmax=None, lmin=1, mmax=None, a=6371.2, rmin=None, rmax=None, quantities="B",
                  **options):
-        flags, names = _mag_flags(quantities)
+        flags, names = _quantity_flags(quantities, _QUANTITIES, _ORDER)
         gh, lmax, mmax = _coefficients(gh, lmin, lmax, mmax, "gh")
         rmin, rmax = _range(rmin, rmax)
         p, chunk = _options(options)
@@ -104,12 +91,7 @@ class MagModel(_Evaluator):
         _lib.clear_error()
         ptr = lib.potsynth_mag_alloc(lmin, lmax, mmax, gh.ctypes.data_as(_lib.c_double_p), a,
                                      rmin, rmax, flags, ctypes.byref(p))
-        if not ptr:
-            _raise(_lib.POTSYNTH_EINVAL, "potsynth_mag_alloc")
-        super().__init__(ptr, len(names), chunk)
-        self.outputs = tuple(names)
-        self.quantities = _quantity_list(quantities)
-        self._result = _result_type("MagField", names)
+        self._finish(ptr, "potsynth_mag_alloc", names, quantities, chunk, "MagField")
 
     @classmethod
     def from_shc(cls, filename, *, lmax=0, a=6371.2, rmin=None, rmax=None, **kwargs):
@@ -118,10 +100,6 @@ class MagModel(_Evaluator):
         shc = read_shc(filename, lmax)
         return cls(shc.gh, lmax=shc.lmax, lmin=shc.lmin, mmax=shc.mmax, a=a, rmin=rmin, rmax=rmax,
                    **kwargs)
-
-    def __call__(self, r, theta, phi):
-        return self._result(*self._evaluate(r, theta, phi))
-
 
 def rtp_to_nec(Br, Btheta, Bphi):
     """Convert (B_r, B_theta, B_phi) to (B_north, B_east, B_center)."""

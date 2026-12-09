@@ -11,12 +11,14 @@ import numpy as np
 
 from . import _lib
 from ._lib import lib
-from ._core import (OPTIONS_DOC, _coefficients, _Evaluator, _options, _quantity_list, _raise, _range,
-                    _result_type, nlm)
+from ._core import _coefficients, _FieldModel, nlm, _options, OPTIONS_DOC, _quantity_flags, _raise, _range
 
 from ._lib import GRAV_G, GRAV_GH, GRAV_GR, GRAV_T, GRAV_V
 
-_QUANTITIES = {"V": GRAV_V, "g_r": GRAV_GR, "g_h": GRAV_GH, "g": GRAV_G, "T": GRAV_T}
+_TENSOR = ("T_rr", "T_rt", "T_rp", "T_tt", "T_tp", "T_pp")
+_QUANTITIES = {"V": (GRAV_V, ("V",)), "g_r": (GRAV_GR, ("g_r",)), "g_h": (GRAV_GH, ("g_theta", "g_phi")),
+               "g": (GRAV_G, ("g_r", "g_theta", "g_phi")), "T": (GRAV_T, _TENSOR)}
+_ORDER = ("V", "g_r", "g_theta", "g_phi") + _TENSOR
 
 
 @dataclass
@@ -57,23 +59,7 @@ def read_gfc(filename, lmax=0):
         lib.potsynth_gfc_free(ptr)
 
 
-def _flags(quantities):
-    if isinstance(quantities, str):
-        quantities = [q.strip() for q in quantities.split(",")]
-    flags = 0
-    for q in quantities:
-        if q not in _QUANTITIES:
-            raise ValueError(f"unknown quantity {q!r}; use 'V', 'g_r', 'g_h', 'g' or 'T'")
-        flags |= _QUANTITIES[q]
-    if flags == 0:
-        raise ValueError("no quantities requested")
-    names = (["V"] if flags & GRAV_V else []) + (["g_r"] if flags & GRAV_GR else []) + \
-            (["g_theta", "g_phi"] if flags & GRAV_GH else []) + \
-            (["T_rr", "T_rt", "T_rp", "T_tt", "T_tp", "T_pp"] if flags & GRAV_T else [])
-    return flags, names
-
-
-class GravModel(_Evaluator):
+class GravModel(_FieldModel):
     """Gravity field model (EGM2008, EIGEN, XGM, GOCO...): gravitational potential,
     acceleration and gradient tensor of the model coefficients (no centrifugal term,
     no normal field).
@@ -107,7 +93,7 @@ class GravModel(_Evaluator):
 
     def __init__(self, coef, GM, a, *, lmax=None, lmin=0, mmax=None, quantities="V,g", rmin=None, rmax=None,
                  **options):
-        flags, names = _flags(quantities)
+        flags, names = _quantity_flags(quantities, _QUANTITIES, _ORDER)
         coef, lmax, mmax = _coefficients(coef, lmin, lmax, mmax)
         rmin, rmax = _range(rmin, rmax)
         p, chunk = _options(options)
@@ -115,12 +101,7 @@ class GravModel(_Evaluator):
         _lib.clear_error()
         ptr = lib.potsynth_grav_alloc(lmin, lmax, mmax, coef.ctypes.data_as(_lib.c_double_p),
                                       GM, a, rmin, rmax, flags, ctypes.byref(p))
-        if not ptr:
-            _raise(_lib.POTSYNTH_EINVAL, "potsynth_grav_alloc")
-        super().__init__(ptr, len(names), chunk)
-        self.outputs = tuple(names)
-        self.quantities = _quantity_list(quantities)
-        self._result = _result_type("GravField", names)
+        self._finish(ptr, "potsynth_grav_alloc", names, quantities, chunk, "GravField")
 
     @classmethod
     def from_gfc(cls, filename, *, lmax=0, quantities="V,g", rmin=None, rmax=None, **kwargs):
@@ -130,6 +111,3 @@ class GravModel(_Evaluator):
         g = read_gfc(filename, lmax)
         return cls(g.coef, g.GM, g.a, lmax=g.lmax, lmin=g.lmin, mmax=g.mmax,
                    quantities=quantities, rmin=rmin, rmax=rmax, **kwargs)
-
-    def __call__(self, r, theta, phi):
-        return self._result(*self._evaluate(r, theta, phi))

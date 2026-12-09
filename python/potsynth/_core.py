@@ -96,10 +96,9 @@ def coef_vector(C, S=None, lmin=None, lmax=None, mmax=None):
     out = np.zeros(nlm(lmin, lmax, mmax))
     for l in range(lmin, lmax + 1):
         M = min(l, mmax)
-        out[idx(l, 0, lmin, mmax)] = C[l, 0]
-        for m in range(1, M + 1):
-            out[idx(l, m, lmin, mmax)] = C[l, m]
-            out[idx(l, -m, lmin, mmax)] = S[l, m]
+        i0 = idx(l, 0, lmin, mmax)             # orders -M..M of the degree are at i0-M..i0+M
+        out[i0:i0 + M + 1] = C[l, :M + 1]
+        out[i0 - M:i0] = S[l, M:0:-1]
     return out
 
 
@@ -135,7 +134,7 @@ OPTIONS_DOC = """
                 smaller total time (set-up + evaluation) is chosen (0 = unknown)
     nthreads : OpenMP threads (0 = all)
     sigma, w, rank_tol : expert overrides of the oversampling factor, window width and
-                radial SVD tolerance (0 = automatic)
+                tolerance of the bound of the radial error (0 = automatic)
     chunk : points per internal chunk (0 = default)
     theta_min, theta_max : colatitude range of the evaluation points in radians
           (theta_max = 0: pi). The fast method stores only the part of its grid that
@@ -225,6 +224,20 @@ def _quantity_list(quantities):
     if isinstance(quantities, str):
         quantities = [q.strip() for q in quantities.split(",") if q.strip()]
     return tuple(quantities)
+
+
+def _quantity_flags(quantities, table, order):
+    """Bit flags and output names of the quantities of a front-end. table: quantity ->
+    (flag of the library, its outputs); order: all outputs in the order of the library."""
+    flags, names = 0, set()
+    for q in _quantity_list(quantities):
+        if q not in table:
+            raise ValueError(f"unknown quantity {q!r}; choose from {', '.join(table)}")
+        flags |= table[q][0]
+        names.update(table[q][1])
+    if not flags:
+        raise ValueError("no quantities requested")
+    return flags, tuple(n for n in order if n in names)
 
 
 def _names(names, n, what):
@@ -519,6 +532,24 @@ class _Evaluator:
              if name not in ("reserved", "reserved_i")}
         d["method"] = _METHOD_NAMES.get(d["method"], d["method"])
         return d
+
+
+class _FieldModel(_Evaluator):
+    """A front-end model: its outputs follow from the requested quantities, and a call
+    returns them as a named tuple."""
+
+    def _finish(self, ptr, what, names, quantities, chunk, result):
+        """The end of the constructor: ptr is the workspace of the C function `what` (NULL
+        if it failed), names the outputs and result the name of the tuple class."""
+        if not ptr:
+            _raise(_lib.POTSYNTH_EINVAL, what)
+        _Evaluator.__init__(self, ptr, len(names), chunk)
+        self.outputs = tuple(names)
+        self.quantities = _quantity_list(quantities)
+        self._result = _result_type(result, names)
+
+    def __call__(self, r, theta, phi):
+        return self._result(*self._evaluate(r, theta, phi))
 
 
 class LoadedModel(_Evaluator):

@@ -8,7 +8,8 @@ import numpy as np
 
 from . import _lib
 from ._lib import lib
-from ._core import OPTIONS_DOC, _coefficients, _Evaluator, _options, _quantity_list, _raise_radial, _reset_radial
+from ._core import (_coefficients, _Evaluator, _options, OPTIONS_DOC,
+                    _quantity_flags, _quantity_list, _raise_radial, _reset_radial)
 
 _NORMS = {"full": _lib.VSH_NORM_FULL, "schmidt": _lib.VSH_NORM_SCHMIDT}
 _QUANTITIES = {"V": (_lib.VSH_V, ("V_r", "V_theta", "V_phi")),
@@ -17,21 +18,6 @@ _QUANTITIES = {"V": (_lib.VSH_V, ("V_r", "V_theta", "V_phi")),
                "div": (_lib.VSH_DIV, ("div",)),
                "curl": (_lib.VSH_CURL, ("curl",))}
 _ORDER = ("V_r", "V_theta", "V_phi", "div", "curl")
-
-
-def _flags(quantities):
-    """Bit flags and output names (in the order of the library) of a list of quantities."""
-    if isinstance(quantities, str):
-        quantities = [q.strip() for q in quantities.split(",") if q.strip()]
-    flags, names = 0, set()
-    for q in quantities:
-        if q not in _QUANTITIES:
-            raise ValueError(f"unknown quantity {q!r}; choose from {sorted(_QUANTITIES)}")
-        flags |= _QUANTITIES[q][0]
-        names.update(_QUANTITIES[q][1])
-    if not flags:
-        raise ValueError("no quantities requested")
-    return flags, tuple(n for n in _ORDER if n in names)
 
 
 def _first_given(a, b, c):
@@ -85,7 +71,7 @@ class VshModel(_Evaluator):
 
     def __init__(self, a=None, b=None, c=None, *, lmax=None, lmin=1, mmax=None, norm="schmidt",
                  quantities="V", radial=None, rmin=None, rmax=None, **options):
-        flags, names = _flags(quantities)
+        flags, names = _quantity_flags(quantities, _QUANTITIES, _ORDER)
         if norm not in _NORMS:
             raise ValueError("norm must be 'schmidt' or 'full'")
         nrad = 1 if radial is None else radial.n
