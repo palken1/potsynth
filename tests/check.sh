@@ -6,6 +6,7 @@
 #   shared    shared library (also runs the Python interface test)
 #   generic   portable scalar kernels (POTSYNTH_NO_VECEXT)
 #   asan      AddressSanitizer + UndefinedBehaviorSanitizer + leak check, no OpenMP
+#   asan-omp  the same with OpenMP, 4 threads: the buffers that each thread has
 #   tsan      ThreadSanitizer, no OpenMP in the library (GCC's OpenMP runtime is
 #             not instrumented); the concurrency test uses pthreads
 #   tsan-omp  ThreadSanitizer with OpenMP: clang, LLVM's libomp and its Archer
@@ -21,7 +22,7 @@ set -e
 SRC=$(cd "$(dirname "$0")/.." && pwd)
 ROOT=${1:-$SRC/build-check}
 [ $# -gt 0 ] && shift
-CONFIGS=${*:-"release shared generic asan tsan tsan-omp"}
+CONFIGS=${*:-"release shared generic asan asan-omp tsan tsan-omp"}
 CMAKE=${CMAKE:-cmake}
 CTEST=${CTEST:-$(dirname "$(command -v "$CMAKE")")/ctest}
 
@@ -41,6 +42,9 @@ for cfg in $CONFIGS; do
     shared)  opts="-DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON" ;;
     generic) opts="-DCMAKE_BUILD_TYPE=Release -DPOTSYNTH_NO_VECEXT=ON" ;;
     asan)    opts="-DCMAKE_BUILD_TYPE=Debug -DPOTSYNTH_OPENMP=OFF"
+             flags="-fsanitize=address,undefined -fno-omit-frame-pointer -O1" ;;
+    asan-omp)
+             opts="-DCMAKE_BUILD_TYPE=Debug"
              flags="-fsanitize=address,undefined -fno-omit-frame-pointer -O1" ;;
     tsan)    opts="-DCMAKE_BUILD_TYPE=Debug -DPOTSYNTH_OPENMP=OFF"
              flags="-fsanitize=thread -O1" ;;
@@ -98,6 +102,9 @@ for cfg in $CONFIGS; do
   if [ "$cfg" = tsan-omp ]; then
     omp="OMP_NUM_THREADS=4 OMP_TOOL_LIBRARIES=$archer"
     tsanopt=$tsanopt:ignore_noninstrumented_modules=1
+  fi
+  if [ "$cfg" = asan-omp ]; then
+    omp="OMP_NUM_THREADS=4"
   fi
 
   # shellcheck disable=SC2086

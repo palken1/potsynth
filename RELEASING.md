@@ -16,7 +16,8 @@
    (YYYY-MM-DD). Add `date-released: YYYY-MM-DD` to `CITATION.cff`.
 
 3. **Local checks.**
-   - `tests/check.sh` (release, shared, generic, ASan+UBSan, TSan, TSan with OpenMP): all pass
+   - `tests/check.sh` (release, shared, generic, ASan+UBSan without and with OpenMP, TSan,
+     TSan with OpenMP): all pass
    - `make -C doc html SPHINXOPTS="-W -n"`: no warnings
    - `python examples/example_mag.py` and `examples/example_grav.py` run
 

@@ -141,6 +141,68 @@ test_eval_model(const char * desc, const size_t lmin, const size_t lmax, const s
   free(Bd);
 }
 
+/* a call in chunks of the caller: the same values as in one chunk. The last chunk is
+ * shorter, and for these lengths it is sorted by one thread where the chunks before it
+ * are sorted by two (grids of several sizes, so that the two sorts differ in their bins) */
+static void
+test_eval_chunks(void)
+{
+  const double a = 6371.2, rmin = a + 300.0, rmax = a + 600.0;
+  const size_t degrees[4] = { 8, 20, 45, 90 };
+  const size_t chunks[3] = { 4096, 6000, 12000 };
+  const size_t n = 2 * 12000 + 4000;
+  double * r = malloc(n * sizeof(double));
+  double * theta = malloc(n * sizeof(double));
+  double * phi = malloc(n * sizeof(double));
+  double * B0 = malloc(3 * n * sizeof(double));
+  double * B = malloc(3 * n * sizeof(double));
+  size_t k, j;
+
+  test_random_points(n, rmin, rmax, r, theta, phi);
+
+  for (k = 0; k < 4; ++k)
+    {
+      const size_t L = degrees[k];
+      double * gh = test_random_coef(1, L, L);
+      potsynth_parameters params = potsynth_default_parameters();
+      potsynth_workspace * w;
+      potsynth_eval_workspace * ew;
+      size_t ndiff = 0;
+
+      params.method = POTSYNTH_METHOD_FAST;
+      params.nthreads = 2;
+      w = potsynth_mag_alloc(1, L, L, gh, a, rmin, rmax, POTSYNTH_MAG_B, &params);
+      ew = potsynth_eval_alloc(0, w);
+      potsynth_eval(n, r, theta, phi, B0, ew);
+      potsynth_eval_free(ew);
+
+      for (j = 0; j < 3; ++j)
+        {
+          /* whole chunks, then a last one of 4000 points or fewer */
+          const size_t nj = 2 * chunks[j] + 4000 - 5 * j;
+          size_t i;
+
+          ew = potsynth_eval_alloc(chunks[j], w);
+          potsynth_eval(nj, r, theta, phi, B, ew);
+          potsynth_eval_free(ew);
+
+          for (i = 0; i < 3; ++i)
+            ndiff += (memcmp(B + i * nj, B0 + i * n, nj * sizeof(double)) != 0);
+        }
+
+      ps_test(ndiff != 0, "eval: chunks with a shorter last chunk, L=%zu (bitwise)", L);
+
+      potsynth_free(w);
+      free(gh);
+    }
+
+  free(r);
+  free(theta);
+  free(phi);
+  free(B0);
+  free(B);
+}
+
 static void
 test_eval(void)
 {
@@ -194,4 +256,6 @@ test_eval(void)
     }
 
   test_eval_model("7 functionals L=70", 1, 70, 70, a, a + 500.0, 7, all, 1.0e-12, 1.0e-11);
+
+  test_eval_chunks();
 }

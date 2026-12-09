@@ -224,6 +224,7 @@ Tests
 ``python``
    The Python interface. Run only for shared builds.
 
-``tests/check.sh`` builds and tests six configurations: release, shared, generic
-scalar kernels, AddressSanitizer+UndefinedBehaviorSanitizer, ThreadSanitizer, and
-ThreadSanitizer with OpenMP (skipped if clang with ``libomp`` is not installed).
+``tests/check.sh`` builds and tests seven configurations: release, shared, generic
+scalar kernels, AddressSanitizer+UndefinedBehaviorSanitizer without and with OpenMP,
+ThreadSanitizer, and ThreadSanitizer with OpenMP (skipped if clang with ``libomp`` is not
+installed).

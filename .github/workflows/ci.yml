@@ -67,8 +67,8 @@ jobs:
       - name: Test the installed package
         run: cd "$RUNNER_TEMP" && POTSYNTH_TEST_INSTALLED=1 python "$GITHUB_WORKSPACE/tests/test_python.py"
 
-  # release, shared, generic scalar kernels, AddressSanitizer + UBSan, ThreadSanitizer
-  # without OpenMP (GCC) and with OpenMP (clang, libomp, Archer)
+  # release, shared, generic scalar kernels, AddressSanitizer + UBSan without and with
+  # OpenMP, ThreadSanitizer without OpenMP (GCC) and with OpenMP (clang, libomp, Archer)
   sanitizers:
     name: ubuntu check.sh (all configurations)
     runs-on: ubuntu-latest

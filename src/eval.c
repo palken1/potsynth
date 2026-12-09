@@ -1205,26 +1205,47 @@ sort_threads(const size_t nc, const potsynth_eval_workspace * ew)
   return (nc >= POTSYNTH_PAR_MIN) ? ew->nthreads : 1;
 }
 
+/* counters of the sort of a chunk of nc points: one row of bins for each thread */
+static size_t
+sort_counters(const size_t nc, const potsynth_eval_workspace * ew)
+{
+  const int nts = sort_threads(nc, ew);
+  int shift;
+
+  return sort_bins(ew->w, nc, nts, &shift) * (size_t) nts;
+}
+
 /*
 sort_reserve()
-  Allocate the sort arrays for a call with n points (those of its largest
-chunk, the first), unless they are large enough
+  Allocate the sort arrays for a call with n points, unless they are large
+enough: the keys and the order for its largest chunk (the first), and the
+counters for the first and the last chunk
 
 Inputs: n  - number of points of the call
         ew - evaluation workspace
 
 Return: success or POTSYNTH_ENOMEM
+
+Notes:
+1) The last chunk of a call can be shorter than the others. It has fewer bins
+for the same number of threads, but below POTSYNTH_PAR_MIN points it is sorted
+by one thread, which then has more bins than each of the threads before it, and
+can need more counters in all
 */
 
 static int
 sort_reserve(const size_t n, potsynth_eval_workspace * ew)
 {
   const size_t nc = (n < ew->chunk) ? n : ew->chunk;
-  const int nts = sort_threads(nc, ew);
-  size_t nhist;
-  int shift;
+  const size_t nlast = n % ew->chunk;
+  size_t nhist = sort_counters(nc, ew);
 
-  nhist = sort_bins(ew->w, nc, nts, &shift) * (size_t) nts;
+  if (n > ew->chunk && nlast > 0)
+    {
+      const size_t h = sort_counters(nlast, ew);
+
+      nhist = (h > nhist) ? h : nhist;
+    }
 
   if (nc > ew->ncap)
     {
