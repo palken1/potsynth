@@ -5,6 +5,7 @@ type: software
 authors:
   - family-names: Alken
     given-names: Patrick
+    orcid: "https://orcid.org/0000-0001-8983-3153"
     affiliation: "Cooperative Institute for Research in Environmental Sciences, University of Colorado, and National Centers for Environmental Information, NOAA"
   - family-names: Burchill
     given-names: Johnathan K.
