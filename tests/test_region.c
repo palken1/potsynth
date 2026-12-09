@@ -251,7 +251,7 @@ test_region_errors(void)
   const double a = 6371.2;
   double * gh = test_random_coef(1, L, L);
   potsynth_parameters params = potsynth_default_parameters();
-  const double bad[5][2] = { { 1.0, 0.5 }, { 0.5, 0.0 }, { -0.1, 1.0 }, { 0.0, 3.2 }, { NAN, 1.0 } };
+  const double bad[5][2] = { { 1.0, 0.5 }, { 3.2, 0.0 }, { -0.1, 1.0 }, { 0.0, 3.2 }, { NAN, 1.0 } };
   size_t k;
 
   params.method = POTSYNTH_METHOD_DIRECT;

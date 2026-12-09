@@ -60,6 +60,8 @@ test_io_roundtrip(const char * desc, potsynth_workspace * w, const potsynth_radi
       ps_test(i1.lmax != i2.lmax || i1.nfunc != i2.nfunc || i1.nout != i2.nout || i1.w != i2.w ||
               i1.rho != i2.rho || i1.nrows != i2.nrows || i1.grid_bytes != i2.grid_bytes ||
               i1.ncomp != i2.ncomp || i2.method != POTSYNTH_METHOD_FAST, "io: %s parameters of the model", desc);
+      ps_test(i1.err_radial != i2.err_radial || i1.err_check != i2.err_check || i1.eps_claim != i2.eps_claim ||
+              i1.tol_status != i2.tol_status || i1.eps != i2.eps, "io: %s errors and status of the set-up", desc);
 
       ps_test_int(potsynth_eval(n, r, theta, phi, o1, e1), POTSYNTH_SUCCESS, "io: %s evaluation", desc);
       ps_test_int(potsynth_eval(n, r, theta, phi, o2, e2), POTSYNTH_SUCCESS, "io: %s evaluation after reading", desc);
@@ -115,8 +117,23 @@ test_io(void)
   test_io_roundtrip("gravity",
                     potsynth_grav_alloc(0, L, L, cf, 3.986e5, a, rmin, rmax, POTSYNTH_GRAV_V | POTSYNTH_GRAV_G, &params),
                     NULL, rmin, rmax, 0.0, M_PI);
+  /* a set-up that does not reach its tolerance: the model that is read has its errors
+   * and status */
+  {
+    potsynth_workspace * wt;
+    potsynth_info it;
+
+    params.eps = 1.0e-15;
+    wt = potsynth_mag_alloc(1, L, L, gh, a, rmin, rmax, POTSYNTH_MAG_B, &params);
+    potsynth_get_info(&it, wt);
+    ps_test(it.tol_status == 0 || !(it.eps_claim > params.eps), "io: set-up at eps = 1e-15 is flagged (status %d)",
+            it.tol_status);
+    test_io_roundtrip("set-up that does not reach eps", wt, NULL, rmin, rmax, 0.0, M_PI);
+    params.eps = 1.0e-10;
+  }
+
   test_io_roundtrip("gravity gradient and shear",
-                    potsynth_grav_alloc(0, L, L, cf, 3.986e5, a, rmin, rmax, POTSYNTH_GRAV_T | POTSYNTH_GRAV_SHEAR, &params),
+                    potsynth_grav_alloc(0, L, L, cf, 3.986e5, a, rmin, rmax, POTSYNTH_GRAV_T | POTSYNTH_GRAV_T_SHEAR, &params),
                     NULL, rmin, rmax, 0.0, M_PI);
 
   params.theta_min = 0.4;

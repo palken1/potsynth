@@ -31,8 +31,11 @@ extern "C" {
 #define POTSYNTH_MAG_B               (POTSYNTH_MAG_BR | POTSYNTH_MAG_BH) /* field (B_r, B_theta, B_phi) */
 #define POTSYNTH_MAG_GRADB           (1 << 2) /* gradient tensor grad B = -grad grad V, nT/km:
                                                  dB_rr, dB_rt, dB_rp, dB_tt, dB_tp, dB_pp */
-#define POTSYNTH_MAG_SHEAR           (1 << 3) /* horizontal shear of grad B (nT/km): dB_tp and the
-                                                 difference dB_tt - dB_pp, computed directly */
+#define POTSYNTH_MAG_GRADB_SHEAR     (1 << 3) /* horizontal shear of grad B (nT/km): dB_tp and the
+                                                 difference dB_tt - dB_pp, computed directly. Alone: 2
+                                                 outputs, dB_tp then dB_tt - dB_pp. With
+                                                 POTSYNTH_MAG_GRADB: the difference is a seventh output
+                                                 after the six components */
 
 /* static model read from a Swarm SHC file */
 typedef struct

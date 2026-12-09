@@ -38,7 +38,7 @@ potsynth_mag_nout(const int quantities)
 {
   size_t n = 0;
 
-  if (quantities <= 0 || (quantities & ~(POTSYNTH_MAG_B | POTSYNTH_MAG_GRADB | POTSYNTH_MAG_SHEAR)))
+  if (quantities <= 0 || (quantities & ~(POTSYNTH_MAG_B | POTSYNTH_MAG_GRADB | POTSYNTH_MAG_GRADB_SHEAR)))
     return 0;
 
   if (quantities & POTSYNTH_MAG_BR)
@@ -50,7 +50,7 @@ potsynth_mag_nout(const int quantities)
   if (quantities & POTSYNTH_MAG_GRADB)
     n += 6;
 
-  if (quantities & POTSYNTH_MAG_SHEAR)
+  if (quantities & POTSYNTH_MAG_GRADB_SHEAR)
     n += (quantities & POTSYNTH_MAG_GRADB) ? 1 : 2; /* dB_tp is an output of the tensor */
 
   return n;
@@ -79,7 +79,7 @@ Notes:
 selected by quantities: B_r (POTSYNTH_MAG_BR), B_theta, B_phi (POTSYNTH_MAG_BH)
 (nT), then the gradient tensor
 dB_rr, dB_rt, dB_rp, dB_tt, dB_tp, dB_pp (nT/km, POTSYNTH_MAG_GRADB), then
-dB_tt - dB_pp (POTSYNTH_MAG_SHEAR, which gives dB_tp as well; each output is given
+dB_tt - dB_pp (POTSYNTH_MAG_GRADB_SHEAR, which gives dB_tp as well; each output is given
 once), out[k*n + i]. All are finite and correct at the poles (the theta and phi
 components there refer to the local frame defined by phi)
 
@@ -94,7 +94,7 @@ potsynth_mag_alloc(const size_t lmin, const size_t lmax, const size_t mmax, cons
 {
   const size_t L1 = lmax + 1;
   const int wantT = (quantities & POTSYNTH_MAG_GRADB) != 0;
-  const int wantS = (quantities & POTSYNTH_MAG_SHEAR) != 0;
+  const int wantS = (quantities & POTSYNTH_MAG_GRADB_SHEAR) != 0;
   potsynth_functional func[3 + 5]; /* B_r, B_theta, B_phi and the tensor */
   potsynth_workspace * w;
   double * coef, * rfac;

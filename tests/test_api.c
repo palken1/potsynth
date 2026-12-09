@@ -192,9 +192,48 @@ test_api(void)
   ps_test(potsynth_mag_alloc(1, L, L, gh, a, rmax, rmin, POTSYNTH_MAG_B, &params) != NULL, "api: rmin > rmax rejected");
   ps_test(potsynth_mag_alloc(1, 3000, 3000, gh, a, rmin, rmax, POTSYNTH_MAG_B, &params) != NULL, "api: lmax = 3000 rejected");
   ps_test_int(test_last_error(), POTSYNTH_EUNSUP, "api: lmax = 3000 error code");
-  params.eps = 0.0;
-  ps_test(potsynth_mag_alloc(1, L, L, gh, a, rmin, rmax, POTSYNTH_MAG_B, &params) != NULL, "api: eps = 0 rejected");
+  params.eps = -1.0e-10;
+  ps_test(potsynth_mag_alloc(1, L, L, gh, a, rmin, rmax, POTSYNTH_MAG_B, &params) != NULL, "api: eps < 0 rejected");
   test_last_error();
+
+  /* parameters set to zero are the defaults: eps = 0 is 1e-10, and a colatitude range
+   * may be given by its lower end alone (theta_max = 0 is pi) */
+  {
+    potsynth_parameters zero;
+    potsynth_workspace * wz;
+    potsynth_info iz;
+
+    memset(&zero, 0, sizeof(zero));
+    zero.method = POTSYNTH_METHOD_FAST;
+    zero.theta_min = 0.5;
+    wz = potsynth_mag_alloc(1, L, L, gh, a, rmin, rmax, POTSYNTH_MAG_B, &zero);
+    ps_test(wz == NULL, "api: parameters set to zero accepted");
+    if (wz)
+      {
+        potsynth_get_info(&iz, wz);
+        ps_test(iz.eps != 1.0e-10, "api: eps = 0 is the default");
+        ps_test(iz.theta_min != 0.5 || iz.theta_max != M_PI, "api: theta_min alone, theta_max = pi");
+        potsynth_free(wz);
+      }
+    test_last_error();
+  }
+
+  /* NULL in place of a model or a workspace (a set-up that failed) is an error, not a crash */
+  {
+    potsynth_info in;
+    double x = 1.0, y;
+
+    ps_test(potsynth_eval_alloc(0, NULL) != NULL, "api: evaluation workspace of a NULL model");
+    ps_test_int(test_last_error(), POTSYNTH_EINVAL, "api: evaluation workspace of a NULL model, error code");
+    ps_test_int(potsynth_eval(1, &x, &x, &x, &y, NULL), POTSYNTH_EINVAL, "api: evaluation with a NULL workspace");
+    ps_test_int(potsynth_eval_rows(1, &x, &x, &x, &y, NULL), POTSYNTH_EINVAL, "api: rows with a NULL workspace");
+    ps_test_int(potsynth_get_info(&in, NULL), POTSYNTH_EINVAL, "api: info of a NULL model");
+    ps_test_int(potsynth_get_info(NULL, w), POTSYNTH_EINVAL, "api: info into NULL");
+    ps_test(potsynth_shc_read(NULL, 0) != NULL, "api: SHC reader without a file name");
+    ps_test_int(test_last_error(), POTSYNTH_EINVAL, "api: SHC reader without a file name, error code");
+    ps_test(potsynth_gfc_read(NULL, 0) != NULL, "api: gfc reader without a file name");
+    ps_test_int(test_last_error(), POTSYNTH_EINVAL, "api: gfc reader without a file name, error code");
+  }
 
   /* header version macros = CMake project version */
   {

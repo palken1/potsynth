@@ -770,7 +770,7 @@ to :math:`-GM/r^3`, about 300 times larger than :math:`D` at satellite altitude.
 rounded to double precision when it is returned, so that their difference gives :math:`D`
 only to about :math:`4\times10^{-14}` of the largest shear, whatever the method. The
 front-ends therefore also return :math:`D` itself, alone or with the tensor
-(:c:macro:`POTSYNTH_GRAV_SHEAR`, :c:macro:`POTSYNTH_MAG_SHEAR`; ``"T_shear"`` and
+(:c:macro:`POTSYNTH_GRAV_T_SHEAR`, :c:macro:`POTSYNTH_MAG_GRADB_SHEAR`; ``"T_shear"`` and
 ``"gradB_shear"`` in Python), at no cost when the tensor is requested.
 
 **Removing the divisions by** :math:`\sin\theta`. :math:`\mathcal{A}` and

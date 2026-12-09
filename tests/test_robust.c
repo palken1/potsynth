@@ -398,6 +398,23 @@ test_robust(void)
         ps_test(w2 != NULL, "robust: file with an overflowing grid size refused");
         test_last_error();
 
+        /* contents of a later version (a flag this version does not know; the flags are
+         * the 17th unsigned value) are a file error */
+        ps_test_int(potsynth_write(name, w), POTSYNTH_SUCCESS, "robust: write a third time");
+        fp = fopen(name, "rb");
+        fseek(fp, hu + 16 * 8, SEEK_SET);
+        if (fread(&u, 8, 1, fp) != 1)
+          u = 0;
+        fclose(fp);
+        u |= (uint64_t) 1 << 20;
+        test_robust_patch(name, hu + 16 * 8, &u);
+        test_last_error();
+        w2 = potsynth_read(name, NULL, 1);
+        ps_test(w2 != NULL, "robust: file with contents of a later version refused");
+        ps_test_int(test_last_error(), POTSYNTH_EFILE, "robust: later version, error code");
+        if (w2)
+          potsynth_free(w2);
+
         remove(name);
         potsynth_free(w);
       }

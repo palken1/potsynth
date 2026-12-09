@@ -172,7 +172,8 @@ typedef struct
 
 typedef struct
 {
-  double eps;           /* requested accuracy relative to max of each irreducible component, default 1e-10 */
+  double eps;           /* requested accuracy relative to max of each irreducible component;
+                           0 = default (1e-10) */
   int method;           /* POTSYNTH_METHOD_xxx, default POTSYNTH_METHOD_AUTO */
   double sigma;         /* grid oversampling factor, at least 1; 0 = default (2) */
   int w;                /* window width, 2 to 32; 0 = chosen from eps */
@@ -210,12 +211,11 @@ typedef struct
   double err_radial;    /* bound of the error of the radial basis over the shell, relative to
                            the size of each component: at most the tolerance of the radial
                            step (rank_tol, by default eps / 2) unless POTSYNTH_TOL_RADIAL is
-                           set; -1 if not known (radial functions of the caller, model read
-                           from a file) */
+                           set; -1 if not known (radial functions of the caller) */
   double err_check;     /* largest error of the check after set-up, against the direct sum,
                            relative to the size of each component: at most eps unless
                            POTSYNTH_TOL_CHECK is set; -1 if there was no check (window width
-                           given, or a model read from a file) */
+                           given) */
   double eps_claim;     /* smallest eps the set-up supports: the largest of eps, 2 err_radial
                            and err_check (of those that are known). Equal to eps when
                            tol_status is 0 and rank_tol is not above eps / 2; -1 if neither
@@ -229,7 +229,7 @@ typedef struct
   double eps;           /* requested accuracy */
   double theta_min;     /* colatitude range of the evaluation points (radians): 0 and pi unless */
   double theta_max;     /* a range was given */
-  double reserved[1];   /* zero; room for a later field */
+  double reserved[8];   /* zero; room for later fields */
 } potsynth_info;
 
 /*
@@ -332,7 +332,8 @@ POTSYNTH_API int potsynth_write(const char * filename, const potsynth_workspace 
 
 /* Read a model in place of its set-up. radial: the radial functions, if the model was
  * set up with any (they are not in the file), or NULL. nthreads: OpenMP threads of its
- * evaluation, 0 = all available. Free with potsynth_free() */
+ * evaluation, 0 = all available. potsynth_get_info() gives the errors and the status of
+ * the set-up that was written; its warning is not repeated. Free with potsynth_free() */
 POTSYNTH_API potsynth_workspace * potsynth_read(const char * filename, const potsynth_radial * radial,
                                                 const int nthreads);
 

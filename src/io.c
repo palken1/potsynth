@@ -38,6 +38,8 @@
 #endif
 #define IO_FLAG_MAP                  (1 << 0) /* flags (header value HU_FLAGS): output map stored */
 #define IO_FLAG_NORADIAL             (1 << 1) /* one radial function and no function of the caller */
+#define IO_FLAG_STATUS               (1 << 2) /* the errors of the set-up are stored (HD_ERR_RADIAL, ...) */
+#define IO_FLAGS                     (IO_FLAG_MAP | IO_FLAG_NORADIAL | IO_FLAG_STATUS) /* flags this version knows */
 #define IO_MSG                       1024 /* length of an error message with a file name */
 /* header values; those after the ones in use are reserved: written as zero and not
  * read, so that a value can be added without a new file format */
@@ -47,10 +49,10 @@
 
 /* positions of the header values, in the order of the file */
 enum { HU_LMIN, HU_LMAX, HU_MMAX, HU_NFUNC, HU_NOUT, HU_NRAD, HU_NCOMP, HU_W, HU_NF1, HU_NF2, HU_NROWS,
-       HU_NCOLS, HU_NLAY, HU_NLAYP, HU_RHO, HU_NCHEB, HU_FLAGS };
+       HU_NCOLS, HU_NLAY, HU_NLAYP, HU_RHO, HU_NCHEB, HU_FLAGS, HU_VMAJOR, HU_VMINOR, HU_VPATCH };
 enum { HI_ROW_LO, HI_ROW_HI, HI_COL_LO, HI_COL_HI };
 enum { HD_A, HD_RMIN, HD_RMAX, HD_TH_LO, HD_TH_HI, HD_SIGMA, HD_BETA, HD_HALF, HD_H1, HD_H2, HD_INV_H1,
-       HD_INV_H2, HD_UC, HD_UD, HD_EPS };
+       HD_INV_H2, HD_UC, HD_UD, HD_EPS, HD_ERR_RADIAL, HD_ERR_CHECK, HD_RANK_TOL };
 
 /*
 potsynth_write()
@@ -112,7 +114,10 @@ potsynth_write(const char * filename, const potsynth_workspace * w)
       hu[HU_RHO] = rad->rho;
       hu[HU_NCHEB] = rad->ncheb;
       hu[HU_FLAGS] = (uint64_t) ((w->omap != NULL) ? IO_FLAG_MAP : 0) |
-                     ((w->nrad > 0 && w->rfn == NULL) ? IO_FLAG_NORADIAL : 0);
+                     ((w->nrad > 0 && w->rfn == NULL) ? IO_FLAG_NORADIAL : 0) | IO_FLAG_STATUS;
+      hu[HU_VMAJOR] = POTSYNTH_VERSION_MAJOR; /* of the library that wrote the file */
+      hu[HU_VMINOR] = POTSYNTH_VERSION_MINOR;
+      hu[HU_VPATCH] = POTSYNTH_VERSION_PATCH;
 
       hi[HI_ROW_LO] = w->row_lo;
       hi[HI_ROW_HI] = w->row_hi;
@@ -134,6 +139,9 @@ potsynth_write(const char * filename, const potsynth_workspace * w)
       hd[HD_UC] = rad->uc;
       hd[HD_UD] = rad->ud;
       hd[HD_EPS] = w->params.eps;
+      hd[HD_ERR_RADIAL] = rad->err; /* with rank_tol: what tol_status and eps_claim are made from */
+      hd[HD_ERR_CHECK] = w->check_err;
+      hd[HD_RANK_TOL] = w->params.rank_tol;
 
       ok = (fwrite(IO_MAGIC, 1, 8, fp) == 8);
       ok = ok && (fwrite(&bom, sizeof(bom), 1, fp) == 1);
@@ -221,8 +229,15 @@ potsynth_read(const char * filename, const potsynth_radial * radial, const int n
       snprintf(msg, sizeof(msg), "%.900s: not a model file of this version and byte order", filename);
       POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
     }
-  else if ((hu[HU_FLAGS] & ~(uint64_t) (IO_FLAG_MAP | IO_FLAG_NORADIAL)) != 0 ||
-           (hu[HU_NRAD] == 0 && radial != NULL) ||
+  else if ((hu[HU_FLAGS] & ~(uint64_t) IO_FLAGS) != 0)
+    {
+      fclose(fp);
+      snprintf(msg, sizeof(msg), "%.900s: the model file has contents that this version does not read "
+               "(written by potsynth %u.%u.%u)", filename, (unsigned) hu[HU_VMAJOR], (unsigned) hu[HU_VMINOR],
+               (unsigned) hu[HU_VPATCH]);
+      POTSYNTH_ERROR_NULL (msg, POTSYNTH_EFILE);
+    }
+  else if ((hu[HU_NRAD] == 0 && radial != NULL) ||
            (hu[HU_NRAD] > 0 && radial == NULL && !(hu[HU_FLAGS] & IO_FLAG_NORADIAL)) ||
            (radial != NULL && radial->n != hu[HU_NRAD]) ||
            (radial != NULL && radial->f == NULL && radial->n != 1))
@@ -242,7 +257,7 @@ potsynth_read(const char * filename, const potsynth_radial * radial, const int n
     }
 
   w->radial_workspace_p = rad;
-  w->check_err = -1.0; /* not stored in the file */
+  w->check_err = -1.0; /* not known, unless the file has them (below) */
   rad->err = -1.0;
   w->params = potsynth_default_parameters();
   w->method = POTSYNTH_METHOD_FAST;
@@ -285,6 +300,15 @@ potsynth_read(const char * filename, const potsynth_radial * radial, const int n
   rad->uc = hd[HD_UC];
   rad->ud = hd[HD_UD];
   w->params.eps = hd[HD_EPS];
+
+  if (hu[HU_FLAGS] & IO_FLAG_STATUS)
+    {
+      /* the errors of the set-up, so that potsynth_get_info() gives its status */
+      rad->err = hd[HD_ERR_RADIAL];
+      w->check_err = hd[HD_ERR_CHECK];
+      w->params.rank_tol = (hd[HD_RANK_TOL] >= 0.0 && isfinite(hd[HD_RANK_TOL])) ? hd[HD_RANK_TOL] : 0.0;
+    }
+
   w->params.nthreads = nthreads;
   w->params.method = POTSYNTH_METHOD_FAST;
   w->params.theta_min = w->th_lo;

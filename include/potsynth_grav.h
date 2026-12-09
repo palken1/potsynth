@@ -34,9 +34,14 @@ extern "C" {
                                                  g_phi) = grad V */
 #define POTSYNTH_GRAV_T              (1 << 3) /* gravity gradient tensor T = grad grad V (1/s^2;
                                                  1 E = 1e-9/s^2): T_rr, T_rt, T_rp, T_tt, T_tp, T_pp */
-#define POTSYNTH_GRAV_SHEAR          (1 << 4) /* horizontal shear of T (1/s^2): T_tp and the difference
+#define POTSYNTH_GRAV_T_SHEAR        (1 << 4) /* horizontal shear of T (1/s^2): T_tp and the difference
                                                  T_tt - T_pp, computed directly (the difference of the
-                                                 outputs T_tt and T_pp is limited by their rounding) */
+                                                 outputs T_tt and T_pp is limited by their rounding).
+                                                 Alone: 2 outputs, T_tp then T_tt - T_pp. With
+                                                 POTSYNTH_GRAV_T: the difference is a seventh output
+                                                 after the six components. The two are not scaled
+                                                 alike: the irreducible component is (T_tt - T_pp,
+                                                 2 T_tp) */
 
 /* static model read from an ICGEM .gfc file */
 typedef struct

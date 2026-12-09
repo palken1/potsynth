@@ -10,7 +10,7 @@
  *   gravity front-end for the same potential (grad B = -T)
  * - B and grad B evaluated together equal separate models (direct, bitwise)
  * - fast method against direct method for both front-ends, poles included
- * - horizontal shear given directly (POTSYNTH_GRAV_SHEAR, POTSYNTH_MAG_SHEAR): against
+ * - horizontal shear given directly (POTSYNTH_GRAV_T_SHEAR, POTSYNTH_MAG_GRADB_SHEAR): against
  *   40-digit reference values of T_tt - T_pp for an Earth-like model on a satellite
  *   shell, where the difference of the outputs T_tt and T_pp is limited by their rounding
  * - output counts, NEC conversion, and Cartesian components that do not
@@ -185,7 +185,7 @@ test_tensor_mag(void)
   ps_test(memcmp(BT, B, 3 * n * sizeof(double)) != 0, "tensor: B unchanged with grad B (bitwise)");
   ps_test_int((int) potsynth_mag_nout(POTSYNTH_MAG_B | POTSYNTH_MAG_GRADB), 9, "tensor: mag nout B|GRADB");
   ps_test_int((int) potsynth_mag_nout(POTSYNTH_MAG_GRADB), 6, "tensor: mag nout GRADB");
-  ps_test_int((int) potsynth_mag_nout(POTSYNTH_MAG_SHEAR << 1), 0, "tensor: mag nout invalid flag");
+  ps_test_int((int) potsynth_mag_nout(POTSYNTH_MAG_GRADB_SHEAR << 1), 0, "tensor: mag nout invalid flag");
 
   /* same potential with the gravity front-end: C = g/sqrt(2l+1), GM = a^2 -> grad B = -T */
   for (l = 1; l <= L; ++l)
@@ -217,10 +217,10 @@ test_tensor_mag(void)
 
   /* the shear given directly: dB_tp and dB_tt - dB_pp, alone and after the tensor */
   {
-    const int qall = POTSYNTH_MAG_B | POTSYNTH_MAG_GRADB | POTSYNTH_MAG_SHEAR;
+    const int qall = POTSYNTH_MAG_B | POTSYNTH_MAG_GRADB | POTSYNTH_MAG_GRADB_SHEAR;
     double * BS = malloc(10 * n * sizeof(double));
     double * S = malloc(2 * n * sizeof(double));
-    potsynth_workspace * ws = potsynth_mag_alloc(1, L, L, gh, a, rmin, rmax, POTSYNTH_MAG_SHEAR, &params);
+    potsynth_workspace * ws = potsynth_mag_alloc(1, L, L, gh, a, rmin, rmax, POTSYNTH_MAG_GRADB_SHEAR, &params);
     potsynth_workspace * wa = potsynth_mag_alloc(1, L, L, gh, a, rmin, rmax, qall, &params);
     potsynth_eval_workspace * ews = potsynth_eval_alloc(0, ws);
     potsynth_eval_workspace * ewa = potsynth_eval_alloc(0, wa);
@@ -228,9 +228,9 @@ test_tensor_mag(void)
     potsynth_eval(n, r, theta, phi, S, ews);
     potsynth_eval(n, r, theta, phi, BS, ewa);
 
-    ps_test_int((int) potsynth_mag_nout(POTSYNTH_MAG_SHEAR), 2, "tensor: mag nout SHEAR");
+    ps_test_int((int) potsynth_mag_nout(POTSYNTH_MAG_GRADB_SHEAR), 2, "tensor: mag nout SHEAR");
     ps_test_int((int) potsynth_mag_nout(qall), 10, "tensor: mag nout B|GRADB|SHEAR");
-    ps_test_int((int) potsynth_mag_nout(POTSYNTH_MAG_BH | POTSYNTH_MAG_SHEAR), 4, "tensor: mag nout BH|SHEAR");
+    ps_test_int((int) potsynth_mag_nout(POTSYNTH_MAG_BH | POTSYNTH_MAG_GRADB_SHEAR), 4, "tensor: mag nout BH|SHEAR");
     ps_test(memcmp(BS, BT, 9 * n * sizeof(double)) != 0, "tensor: B, grad B unchanged with the shear (bitwise)");
     ps_test(memcmp(S, BS + 7 * n, n * sizeof(double)) != 0 || memcmp(S + n, BS + 9 * n, n * sizeof(double)) != 0,
             "tensor: mag SHEAR alone equals dB_tp and dB_tt - dB_pp of the full request (bitwise)");
@@ -516,7 +516,7 @@ test_shear_error(const size_t n, const double * D, const double * Ttp, const dou
 static void
 test_tensor_shear(void)
 {
-  const int qT = POTSYNTH_GRAV_T, qS = POTSYNTH_GRAV_SHEAR;
+  const int qT = POTSYNTH_GRAV_T, qS = POTSYNTH_GRAV_T_SHEAR;
   size_t L, n, i, k;
   double a, * coef, * r, * theta, * phi, * Tref;
   const double * Dref, * Ttpref;

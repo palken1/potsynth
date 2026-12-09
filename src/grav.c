@@ -38,7 +38,7 @@ potsynth_grav_nout(const int quantities)
   size_t n = 0;
 
   if (quantities <= 0 ||
-      (quantities & ~(POTSYNTH_GRAV_V | POTSYNTH_GRAV_G | POTSYNTH_GRAV_T | POTSYNTH_GRAV_SHEAR)))
+      (quantities & ~(POTSYNTH_GRAV_V | POTSYNTH_GRAV_G | POTSYNTH_GRAV_T | POTSYNTH_GRAV_T_SHEAR)))
     return 0;
 
   if (quantities & POTSYNTH_GRAV_V)
@@ -53,7 +53,7 @@ potsynth_grav_nout(const int quantities)
   if (quantities & POTSYNTH_GRAV_T)
     n += 6;
 
-  if (quantities & POTSYNTH_GRAV_SHEAR)
+  if (quantities & POTSYNTH_GRAV_T_SHEAR)
     n += (quantities & POTSYNTH_GRAV_T) ? 1 : 2; /* T_tp is an output of the tensor */
 
   return n;
@@ -83,7 +83,7 @@ Notes:
 order and as selected by quantities: V (m^2/s^2), g_r (m/s^2, POTSYNTH_GRAV_GR),
 g_theta, g_phi (m/s^2, POTSYNTH_GRAV_GH), then the gradient tensor T_rr, T_rt,
 T_rp, T_tt, T_tp, T_pp (1/s^2, with POTSYNTH_GRAV_T), then T_tt - T_pp (with
-POTSYNTH_GRAV_SHEAR, which gives T_tp as well; each output is given once). g_r is
+POTSYNTH_GRAV_T_SHEAR, which gives T_tp as well; each output is given once). g_r is
 negative (pointing toward the center), g_theta is positive southward
 
 2) Each extra functional adds to the set-up time and grid memory of the fast
@@ -95,7 +95,7 @@ irreducible component, which for a full model is dominated by the central (l = 0
 4) The horizontal shear (T_tt - T_pp, 2 T_tp) is an irreducible component without a
 central term, about 300 times smaller than T_tt and T_pp at satellite altitude: the
 difference of those two outputs carries their rounding, about 4e-14 of the largest
-shear. POTSYNTH_GRAV_SHEAR gives the difference as it is computed, without this loss
+shear. POTSYNTH_GRAV_T_SHEAR gives the difference as it is computed, without this loss
 */
 
 potsynth_workspace *
@@ -105,7 +105,7 @@ potsynth_grav_alloc(const size_t lmin, const size_t lmax, const size_t mmax, con
 {
   const size_t L1 = lmax + 1;
   const int wantT = (quantities & POTSYNTH_GRAV_T) != 0;
-  const int wantS = (quantities & POTSYNTH_GRAV_SHEAR) != 0;
+  const int wantS = (quantities & POTSYNTH_GRAV_T_SHEAR) != 0;
   potsynth_functional func[4 + 5]; /* V, g_r, g_theta, g_phi and the tensor */
   potsynth_workspace * w;
   double * rfac, * rfac_v, * rfac_r, * rfac_g;

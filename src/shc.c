@@ -60,9 +60,15 @@ potsynth_shc_read(const char * filename, const size_t lmax)
 {
   char msg[POTSYNTH_SHC_LINE + 128];
   potsynth_shc * shc = NULL;
-  FILE * fp = fopen(filename, "r");
+  FILE * fp;
   int status;
 
+  if (filename == NULL)
+    {
+      POTSYNTH_ERROR_NULL ("file name must be given", POTSYNTH_EINVAL);
+    }
+
+  fp = fopen(filename, "r");
   if (fp == NULL)
     {
       snprintf(msg, sizeof(msg), "unable to open SHC file %s", filename);

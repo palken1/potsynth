@@ -548,7 +548,8 @@ with the same values, and a point outside the range raises
    :py:class:`VshModel` (``nexp`` is then an attribute), and an array of shape
    ``(nout,) + shape`` for the other models. :py:meth:`Model.rows` and ``info`` are
    available, and ``info`` has the radial range, ``eps`` and the colatitude range of the
-   model. The kind of model comes from the file ``filename + ".json"`` written with it:
+   model, with the errors and the status of the set-up that was written. The kind of
+   model comes from the file ``filename + ".json"`` written with it:
    ``outputs`` names the outputs, ``quantities`` holds the requested quantities and
    ``model`` the class of the model that was written. Without that file ``outputs`` is
    ``("f0", "f1", ...)``, the others are ``None``, and an array of shape

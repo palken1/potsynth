@@ -631,7 +631,8 @@ class LoadedModel(_Evaluator):
     outputs names the outputs, model is the class of the model that was written and
     quantities its requested quantities (None if unknown); nexp is the number of fields
     of a VshModel. info has the radial range (rmin, rmax), eps and the colatitude range
-    of the model."""
+    of the model, and the errors and the status of the set-up that was written (its
+    warning is not repeated)."""
 
     def __init__(self, filename, *, radial=None, nthreads=0, chunk=0):
         self._radial = radial          # keeps the C structures of the radial functions alive

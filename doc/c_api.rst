@@ -200,9 +200,10 @@ Parameters
 .. c:struct:: potsynth_parameters
 
    Get the defaults from :c:func:`potsynth_default_parameters` and change fields as
-   needed. A ``NULL`` pointer in place of the parameters means all defaults. The struct
-   ends in reserved fields, which must be zero, as the defaults leave them: a struct
-   filled by hand without the defaults gives :c:macro:`POTSYNTH_EINVAL`.
+   needed. A ``NULL`` pointer in place of the parameters means all defaults. Zero is the
+   default of every field, so a struct that was set to zero is valid as well. The
+   struct ends in reserved fields, which must be zero: a struct that was not
+   initialized gives :c:macro:`POTSYNTH_EINVAL`.
 
    .. c:member:: double eps
 
@@ -210,7 +211,7 @@ Parameters
       functionals (:math:`V`, :math:`B_r`, :math:`g_r`, :math:`T_{rr}`) relative to their own
       maximum, horizontal components relative to the maximum of the horizontal vector
       (e.g. :math:`B_\theta` and :math:`B_\phi` relative to :math:`\max|\mathbf{B}_h|`), see
-      :ref:`accuracy`. Default :math:`10^{-10}`. In our tests every component met values
+      :ref:`accuracy`. Default :math:`10^{-10}` (0 means the default). In our tests every component met values
       from about :math:`10^{-4}` down to :math:`10^{-12}` at all altitudes, and
       :math:`10^{-13}` on satellite shells; a set-up that does not reach the value
       succeeds and says so (``tol_status``).
@@ -307,11 +308,11 @@ Magnetic front-end
    spherical basis (see :ref:`gradient-tensor`). The tensor is symmetric and traceless;
    it is computed from five functionals.
 
-.. c:macro:: POTSYNTH_MAG_SHEAR
+.. c:macro:: POTSYNTH_MAG_GRADB_SHEAR
 
    The horizontal shear of the gradient tensor (nT/km): :math:`\partial B_{\theta\phi}`
    and the difference :math:`\partial B_{\theta\theta} - \partial B_{\phi\phi}`, which
-   is computed directly (see :c:macro:`POTSYNTH_GRAV_SHEAR`). Alone it takes two
+   is computed directly (see :c:macro:`POTSYNTH_GRAV_T_SHEAR`). Alone it takes two
    functionals.
 
 The flags are combined with ``|``. The outputs are in the order :math:`B_r, B_\theta,
@@ -460,7 +461,7 @@ set-up (:c:func:`potsynth_subtract_normal_field`).
    T_{r\theta}, T_{r\phi}, T_{\theta\theta}, T_{\theta\phi}, T_{\phi\phi}` in the
    spherical basis (see :ref:`gradient-tensor`), computed from five functionals.
 
-.. c:macro:: POTSYNTH_GRAV_SHEAR
+.. c:macro:: POTSYNTH_GRAV_T_SHEAR
 
    The horizontal shear of the tensor (s\ :sup:`-2`): :math:`T_{\theta\phi}` and the
    difference :math:`T_{\theta\theta} - T_{\phi\phi}`, which is computed directly.
@@ -1204,8 +1205,11 @@ a file after its set-up and read instead of being set up again.
    without radial dependence (a VSH model on one sphere, set up with ``{1, NULL, NULL}``
    or without radial functions); ``{1, NULL, NULL}`` is accepted there too. ``nthreads`` is
    the number of threads of the evaluation, 0 for all. The model gives the same values
-   as the one that was written, bit for bit. Returns ``NULL`` if the file cannot be
-   read, is not a model file, is damaged, or does not match ``radial``.
+   as the one that was written, bit for bit, and :c:func:`potsynth_get_info` gives the
+   errors and the status of its set-up (the warning of a set-up that did not reach its
+   tolerance is not repeated). Returns ``NULL`` if the file cannot be read, is not a
+   model file, is damaged, was written by a later version with contents this one does not
+   read, or does not match ``radial``.
 
 The file is in the binary format of the machine and is not portable between byte
 orders. It does not hold the coefficients.
@@ -1279,14 +1283,13 @@ Introspection
      and the shell: for EGM2008 at degree 2190 from :math:`3\times10^{-15}` (:math:`g`
      and :math:`T` on the GOCE shell) to :math:`10^{-12}` (:math:`g` and :math:`T` from
      the surface to 100 km or more) and :math:`5\times10^{-13}` on a shell reaching 21 km
-     below :math:`r = a`. -1 if not known (radial functions of the caller, or a model read
-     from a file);
+     below :math:`r = a`. -1 if not known (radial functions of the caller);
    - ``err_check``, the largest error found by the check after set-up, against the
      direct sum at the points where the window error is likely to be largest, relative to
      the size of each component. The check reports and does not change the window: where
      it exceeds ``eps`` (near the rounding of double, or with a non-default ``sigma``),
      ``tol_status`` has :c:macro:`POTSYNTH_TOL_CHECK`. -1 if there was no check (window
-     width given, or a model read from a file);
+     width given);
    - ``tol_status``, 0 if the set-up reached its tolerances, or the sum of
      :c:macro:`POTSYNTH_TOL_RADIAL` (``err_radial`` is above the tolerance of the radial
      step) and :c:macro:`POTSYNTH_TOL_CHECK` (``err_check`` is above ``eps``). The set-up

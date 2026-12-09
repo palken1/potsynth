@@ -13,6 +13,8 @@
 
 #include "potsynth_internal.h"
 
+#define SETUP_EPS_DEFAULT            1.0e-10 /* requested accuracy when none is given */
+
 static int auto_method(const size_t lmax, const size_t nfunc, const potsynth_parameters * params);
 static int tol_status(const potsynth_workspace * w, double * claim);
 
@@ -42,7 +44,7 @@ potsynth_default_parameters(void)
   potsynth_parameters params;
 
   memset(&params, 0, sizeof(params)); /* reserved fields too */
-  params.eps = 1.0e-10;
+  params.eps = SETUP_EPS_DEFAULT;
   params.method = POTSYNTH_METHOD_AUTO;
   params.sigma = 0.0;
   params.w = 0;
@@ -290,7 +292,7 @@ setp_check(const size_t lmin, const size_t lmax, const size_t mmax,
       POTSYNTH_ERROR ("invalid method", POTSYNTH_EINVAL);
     }
   else if (!(p.theta_min >= 0.0) || !(p.theta_max >= 0.0) || p.theta_max > M_PI ||
-           (p.theta_max > 0.0 && p.theta_min > p.theta_max) || (p.theta_max == 0.0 && p.theta_min > 0.0))
+           p.theta_min > ((p.theta_max > 0.0) ? p.theta_max : M_PI))
     {
       POTSYNTH_ERROR ("colatitude range must satisfy 0 <= theta_min <= theta_max <= pi", POTSYNTH_EINVAL);
     }
@@ -582,11 +584,16 @@ potsynth_alloc_setp(const size_t lmin, const size_t lmax, const size_t mmax,
                     const potsynth_radial * radial,
                     const size_t nout, const potsynth_output * out, const potsynth_parameters * params)
 {
-  const potsynth_parameters p = (params != NULL) ? *params : potsynth_default_parameters();
+  potsynth_parameters p = (params != NULL) ? *params : potsynth_default_parameters();
   const size_t nfunc = nout;
   potsynth_workspace * w;
   size_t npart;
   int status;
+
+  /* as for the other parameters, 0 is the default: parameters that were set to zero
+   * and not taken from potsynth_default_parameters() are valid */
+  if (p.eps == 0.0)
+    p.eps = SETUP_EPS_DEFAULT;
 
   if (setp_check(lmin, lmax, mmax, nset, sets, a, radial, nout, out, &p, &npart) != POTSYNTH_SUCCESS)
     return NULL; /* reported by setp_check() */
@@ -745,6 +752,11 @@ Notes:
 int
 potsynth_get_info(potsynth_info * info, const potsynth_workspace * w)
 {
+  if (info == NULL || w == NULL)
+    {
+      POTSYNTH_ERROR ("info and model must be given", POTSYNTH_EINVAL);
+    }
+
   memset(info, 0, sizeof(potsynth_info));
 
   info->lmin = w->lmin;
@@ -843,16 +855,21 @@ npts_hint points is chosen:
 
 fast:   t_setup + n t_fast,   direct: n t_direct
 
-with the empirical cost models (seconds; measured on 16 threads, consistent
-with the measured break-even points to within about a factor 2, and near the
-break-even both methods cost about the same):
+with the empirical cost models (seconds on one thread; the choice depends on
+their ratios, which change little with the number of threads):
 
-t_setup  = 6.3e-12 nlay L^3 + 7.8e-8 nlay L^2
-t_direct = 3.5e-11 L^2 (1 + (nfunc - 1)/2)
-t_fast   = 1.5e-11 w^2 nlay + 5e-8
+t_setup  = 2.3e-10 nlay L^3 + 1.4e-7 nlay L^2 + 2.8e-4 nfunc + 1.1e-3
+t_direct = (2.3e-10 L^2 + 7.8e-9 L) (1 + (nfunc - 1)/2)
+t_fast   = 9.3e-11 w^2 nlay + 1.3e-7
 
 where nlay = nfunc * rho is the number of grid functionals; the radial rank is
 estimated from eps as rho ~ 2 + 0.7 log10(1/eps)
+
+3) The constants were fitted in December 2026 to times on one thread of an Intel
+Core Ultra 7 265H, for magnetic models of degrees 13 to 360 with 1, 3 and 8
+functionals at eps = 1e-6 and 1e-10 on a shell 500 km thick. For these 60 models and
+1e2 to 1e9 points, the method chosen took at most 1.45 times the time of the
+faster one; near the break-even both methods cost about the same
 */
 
 static int
@@ -871,9 +888,9 @@ auto_method(const size_t lmax, const size_t nfunc, const potsynth_parameters * p
                         (double) potsynth_window_choose(params->eps, sigma);
       const double rho = 2.0 + 0.7 * fmax(0.0, -log10(params->eps));
       const double nlay = (double) nfunc * rho;
-      const double t_setup = 6.3e-12 * nlay * L * L * L + 7.8e-8 * nlay * L * L;
-      const double t_direct = 3.5e-11 * L * L * (1.0 + 0.5 * ((double) nfunc - 1.0));
-      const double t_fast = 1.5e-11 * ww * ww * nlay + 5.0e-8;
+      const double t_setup = 2.3e-10 * nlay * L * L * L + 1.4e-7 * nlay * L * L + 2.8e-4 * (double) nfunc + 1.1e-3;
+      const double t_direct = (2.3e-10 * L * L + 7.8e-9 * L) * (1.0 + 0.5 * ((double) nfunc - 1.0));
+      const double t_fast = 9.3e-11 * ww * ww * nlay + 1.3e-7;
 
       return (t_setup + n * t_fast < n * t_direct) ? POTSYNTH_METHOD_FAST : POTSYNTH_METHOD_DIRECT;
     }

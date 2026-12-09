@@ -13,12 +13,12 @@ from . import _lib
 from ._lib import lib
 from ._core import _coefficients, _FieldModel, nlm, _options, OPTIONS_DOC, _quantity_flags, _raise, _range
 
-from ._lib import GRAV_G, GRAV_GH, GRAV_GR, GRAV_SHEAR, GRAV_T, GRAV_V
+from ._lib import GRAV_G, GRAV_GH, GRAV_GR, GRAV_T, GRAV_T_SHEAR, GRAV_V
 
 _TENSOR = ("T_rr", "T_rt", "T_rp", "T_tt", "T_tp", "T_pp")
 _QUANTITIES = {"V": (GRAV_V, ("V",)), "g_r": (GRAV_GR, ("g_r",)), "g_h": (GRAV_GH, ("g_theta", "g_phi")),
                "g": (GRAV_G, ("g_r", "g_theta", "g_phi")), "T": (GRAV_T, _TENSOR),
-               "T_shear": (GRAV_SHEAR, ("T_tp", "T_tt_minus_pp"))}
+               "T_shear": (GRAV_T_SHEAR, ("T_tp", "T_tt_minus_pp"))}
 _ORDER = ("V", "g_r", "g_theta", "g_phi") + _TENSOR + ("T_tt_minus_pp",)
 
 

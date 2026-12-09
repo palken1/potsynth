@@ -12,12 +12,12 @@ from . import _lib
 from ._lib import lib
 from ._core import _coefficients, _FieldModel, nlm, _options, OPTIONS_DOC, _quantity_flags, _raise, _range
 
-from ._lib import MAG_B, MAG_BH, MAG_BR, MAG_GRADB, MAG_SHEAR
+from ._lib import MAG_B, MAG_BH, MAG_BR, MAG_GRADB, MAG_GRADB_SHEAR
 
 _TENSOR = ("dB_rr", "dB_rt", "dB_rp", "dB_tt", "dB_tp", "dB_pp")
 _QUANTITIES = {"B": (MAG_B, ("B_r", "B_theta", "B_phi")), "B_r": (MAG_BR, ("B_r",)),
                "B_h": (MAG_BH, ("B_theta", "B_phi")), "gradB": (MAG_GRADB, _TENSOR),
-               "gradB_shear": (MAG_SHEAR, ("dB_tp", "dB_tt_minus_pp"))}
+               "gradB_shear": (MAG_GRADB_SHEAR, ("dB_tp", "dB_tt_minus_pp"))}
 _ORDER = ("B_r", "B_theta", "B_phi") + _TENSOR + ("dB_tt_minus_pp",)
 
 

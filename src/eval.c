@@ -159,6 +159,12 @@ potsynth_eval_alloc(const size_t chunk, const potsynth_workspace * w)
   potsynth_eval_workspace * ew;
   size_t tsize;
 
+  if (w == NULL)
+    {
+      /* e.g. the result of a set-up that failed */
+      POTSYNTH_ERROR_NULL ("model must be given", POTSYNTH_EINVAL);
+    }
+
   ew = calloc(1, sizeof(potsynth_eval_workspace));
   if (ew == NULL)
     {
@@ -337,9 +343,13 @@ static int
 eval_points(const size_t n, const double * r, const double * theta, const double * phi,
             const int rows, double * out, potsynth_eval_workspace * ew)
 {
-  const potsynth_workspace * w = ew->w;
+  const potsynth_workspace * w = (ew != NULL) ? ew->w : NULL;
 
-  if (n == 0)
+  if (ew == NULL)
+    {
+      POTSYNTH_ERROR ("evaluation workspace must be given", POTSYNTH_EINVAL);
+    }
+  else if (n == 0)
     {
       return POTSYNTH_SUCCESS;
     }

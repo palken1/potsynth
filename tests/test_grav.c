@@ -463,8 +463,8 @@ test_grav_model(void)
     ps_test_int((int) potsynth_mag_nout(POTSYNTH_MAG_BR), 1, "mag: nout of BR");
     ps_test_int((int) potsynth_mag_nout(POTSYNTH_MAG_BH), 2, "mag: nout of BH");
     ps_test_int((int) potsynth_mag_nout(POTSYNTH_MAG_BH | POTSYNTH_MAG_GRADB), 8, "mag: nout of BH and GRADB");
-    ps_test_int((int) potsynth_mag_nout(POTSYNTH_MAG_SHEAR << 1), 0, "mag: unknown flag");
-    ps_test_int((int) potsynth_grav_nout(POTSYNTH_GRAV_SHEAR << 1), 0, "grav: unknown flag");
+    ps_test_int((int) potsynth_mag_nout(POTSYNTH_MAG_GRADB_SHEAR << 1), 0, "mag: unknown flag");
+    ps_test_int((int) potsynth_grav_nout(POTSYNTH_GRAV_T_SHEAR << 1), 0, "grav: unknown flag");
 
     params.method = POTSYNTH_METHOD_DIRECT;
     for (k = 0; k < 6; ++k)
@@ -491,7 +491,7 @@ test_grav_model(void)
     test_last_error();
     ps_test(potsynth_grav_alloc(0, L, L, coef, GM, a, rmin, rmax, 0, &params) != NULL,
             "grav: quantities = 0 rejected");
-    ps_test(potsynth_grav_alloc(0, L, L, coef, GM, a, rmin, rmax, POTSYNTH_GRAV_SHEAR << 1, &params) != NULL,
+    ps_test(potsynth_grav_alloc(0, L, L, coef, GM, a, rmin, rmax, POTSYNTH_GRAV_T_SHEAR << 1, &params) != NULL,
             "grav: unknown quantity flag rejected");
     ps_test(potsynth_grav_alloc(0, L, L, coef, -GM, a, rmin, rmax, POTSYNTH_GRAV_V, &params) != NULL,
             "grav: GM < 0 rejected");
