@@ -81,6 +81,10 @@ jobs:
         run: |
           python -m pip install numpy
           sudo apt-get update && sudo apt-get install -y libgsl-dev clang libomp-dev
+      - name: Machine
+        # a notice, so that the processor is on the run page (check.sh prints it too)
+        run: |
+          echo "::notice title=machine::$(grep -m 1 'model name' /proc/cpuinfo | cut -d: -f2) |$(grep -m 1 '^flags' /proc/cpuinfo | tr ' ' '\n' | grep -E '^(avx2|fma|avx512[a-z]*)$' | tr '\n' ' ')| -march=native is$(cc -march=native -Q --help=target | grep -E '^ +-march=' | cut -d= -f2)"
       - name: check.sh
         run: bash tests/check.sh
 

@@ -33,6 +33,15 @@ fi
 mkdir -p "$ROOT"
 status=0
 
+# the machine: -march=native (POTSYNTH_NATIVE) compiles for this processor, so results of
+# the scalar kernels can depend on its vector instructions
+echo "=== machine: $(uname -sm) ==="
+if [ -r /proc/cpuinfo ]; then
+  grep -m 1 "model name" /proc/cpuinfo || true
+  echo "vector features: $(grep -m 1 "^flags" /proc/cpuinfo | tr ' ' '\n' | grep -E "^(sse4_2|avx|avx2|fma|avx512[a-z]*)$" | tr '\n' ' ')"
+fi
+"${CC:-cc}" -march=native -Q --help=target 2> /dev/null | grep -E "^ +-march=" || true
+
 for cfg in $CONFIGS; do
   dir=$ROOT/$cfg
   flags=""
