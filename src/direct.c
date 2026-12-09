@@ -452,14 +452,18 @@ direct_apply(const size_t m, const direct_points * P, const double * acc, double
       if (m < 2 && ot->sdef == 2)
         continue;
 
+      /* The multiply-adds are written as fma(). A compiler may vectorize this loop for
+       * some terms and not for others (with AVX-512, by the run-time check that rr does
+       * not overlap aa and bb), and it would otherwise fuse them differently in the two
+       * versions: a functional's value would then depend on the other functionals of the
+       * model */
       for (j = 0; j < POTSYNTH_NB; ++j)
         {
-          double v = aa[j] * cm[j] + bb[j] * sm[j];
+          const double v = fma(aa[j], cm[j], bb[j] * sm[j]);
 
           if (m == 0)
             {
-              if (ot->xpow)
-                v *= x[j];
+              rr[j] = ot->xpow ? fma(v, x[j], rr[j]) : rr[j] + v;
             }
           else
             {
@@ -470,10 +474,8 @@ direct_apply(const size_t m, const direct_points * P, const double * acc, double
               if (ot->xpow)
                 mant *= x[j];
 
-              v = (expo == 0) ? v * mant : ldexp(v * mant, expo);
+              rr[j] = (expo == 0) ? fma(v, mant, rr[j]) : rr[j] + ldexp(v * mant, expo);
             }
-
-          rr[j] += v;
         }
     }
 }
