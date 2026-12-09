@@ -247,7 +247,8 @@ potsynth_normal_gravity(const size_t n, const double * lat, const potsynth_ellip
 static int
 geodesy_check(const potsynth_ellipsoid * ell)
 {
-  return !(ell != NULL && ell->a > 0.0 && ell->f > 0.0 && ell->f < 0.5 && ell->GM > 0.0 &&
+  /* f < 0.25: the series of geodesy_derived() converge for e'^2 < 1, f < 0.29 */
+  return !(ell != NULL && ell->a > 0.0 && ell->f > 0.0 && ell->f < 0.25 && ell->GM > 0.0 &&
            ell->omega >= 0.0 && isfinite(ell->a) && isfinite(ell->GM) && isfinite(ell->omega));
 }
 
@@ -264,7 +265,7 @@ geodesy_derived(const potsynth_ellipsoid * ell, double * J2, double * gamma_e, d
   double q0 = 0.0, q0p = 0.0, epn = 1.0;
   size_t n;
 
-  /* series in e'^2 (< 1 for f < 0.5): terms decrease at least geometrically */
+  /* series in e'^2 (below 0.78 for f < 0.25): terms decrease at least geometrically */
   for (n = 1; n <= 200; ++n)
     {
       const double dn = (double) n;

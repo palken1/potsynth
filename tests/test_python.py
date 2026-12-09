@@ -892,6 +892,51 @@ def test_use():
             check("closed" in str(exc), f"closed model: {exc}")
     m2.close()   # a second time: nothing to do
 
+    # coefficients: a pair (C, S) as a tuple or a list; an array of two dimensions is not
+    # read as a vector (it gave a model of low degree from the first row)
+    Lg = 40
+    C = rng.normal(size=(Lg + 1, Lg + 1)) * 1e-6
+    S = rng.normal(size=(Lg + 1, Lg + 1)) * 1e-6
+    C[0, 0] = 1.0
+    gkw = dict(method="direct", quantities="V")
+    gt = potsynth.GravModel((C, S), 3.986e14, 6.378e6, **gkw)
+    gl = potsynth.GravModel([C, S], 3.986e14, 6.378e6, **gkw)
+    check(gt.info["lmax"] == Lg and gl.info["lmax"] == Lg
+          and np.array_equal(gl(6.5e6, 1.0, 2.0).V, gt(6.5e6, 1.0, 2.0).V), "pair (C, S) as a tuple and as a list")
+    for what, make in (("GravModel", lambda: potsynth.GravModel(C, 3.986e14, 6.378e6, **gkw)),
+                       ("MagModel", lambda: potsynth.MagModel(C[1:, 1:], method="direct")),
+                       ("Model", lambda: potsynth.Model(C, [potsynth.Functional(1, "P")], a=1.0, lmin=0,
+                                                        method="direct"))):
+        try:
+            make()
+            check(False, f"{what}: an array of two dimensions accepted as coefficients")
+        except ValueError as exc:
+            check("has shape" in str(exc), f"{what}, array of two dimensions: {exc}")
+
+    # a model cannot be copied or pickled, and the attempt leaves it usable (a deep copy
+    # freed the model of the original)
+    import copy
+    import pickle
+    for what, attempt in (("deepcopy", lambda: copy.deepcopy(m)), ("pickle", lambda: pickle.dumps(m))):
+        try:
+            attempt()
+            check(False, f"{what} of a model accepted")
+        except TypeError as exc:
+            check("cannot be copied or pickled" in str(exc), f"{what} of a model: {exc}")
+    check(np.array_equal(np.array(m(r[:50], th[:50], ph[:50])), ref), "model usable after the attempts to copy it")
+
+    # a model that was read and written again is read as the same kind of model
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        f1, f2 = os.path.join(tmp, "a.psm"), os.path.join(tmp, "b.psm")
+        m.write(f1)
+        m1 = potsynth.read(f1)
+        m1.write(f2)
+        m3 = potsynth.read(f2)
+        v1, v3 = m1(r[:50], th[:50], ph[:50]), m3(r[:50], th[:50], ph[:50])
+        check(type(v3) is type(v1) and type(v1).__name__ == "MagField"
+              and all(np.array_equal(x, y) for x, y in zip(v1, v3)), "model read, written and read again")
+
     # options: numbers of the right kind, and an error that names the option
     check(potsynth.MagModel(gh, npts_hint=1e6, **kw).info["method"] == "fast", "npts_hint given as a float")
     for name, value, error in (("npts_hint", "many", TypeError), ("w", 7.5, TypeError), ("eps", None, TypeError),

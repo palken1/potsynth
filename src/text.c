@@ -60,8 +60,9 @@ potsynth_token()
   Extract the next token of a line (separated by white space)
 
 Inputs: p    - position in the line
-        tok  - (output) token, length size, truncated if longer; empty at the end
-               of the line
+        tok  - (output) token, length size; empty at the end of the line. A token
+               that does not fit is cut, and ends in '?' so that it is not read as
+               a number
         size - length of tok
 
 Return: position after the token
@@ -71,6 +72,7 @@ const char *
 potsynth_token(const char * p, char * tok, const size_t size)
 {
   size_t n = 0;
+  int cut = 0;
 
   while (*p && isspace((unsigned char) *p))
     ++p;
@@ -79,9 +81,14 @@ potsynth_token(const char * p, char * tok, const size_t size)
     {
       if (n < size - 1)
         tok[n++] = *p;
+      else
+        cut = 1;
 
       ++p;
     }
+
+  if (cut)
+    tok[n - 1] = '?';
 
   tok[n] = '\0';
 

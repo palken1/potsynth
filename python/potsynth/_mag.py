@@ -86,7 +86,7 @@ class MagModel(_FieldModel):
     def __init__(self, gh, *, lmax=None, lmin=1, mmax=None, a=6371.2, rmin=None, rmax=None, quantities="B",
                  **options):
         flags, names = _quantity_flags(quantities, _QUANTITIES, _ORDER)
-        gh, lmax, mmax = _coefficients(gh, lmin, lmax, mmax, "gh")
+        gh, lmax, mmax = _coefficients(gh, lmin, lmax, mmax, "gh", vector=True)
         rmin, rmax = _range(rmin, rmax)
         p, chunk = _options(options)
 

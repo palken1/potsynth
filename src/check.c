@@ -575,7 +575,7 @@ check_points(const potsynth_workspace * w, const check_lists * chk, double * r, 
           s ^= s << 13; s ^= s >> 7; s ^= s << 17;
           x[q] = (double) (s >> 11) / 9007199254740992.0;
         }
-      r[n] = cbrt(pow(w->rmin, 3) + x[0] * (pow(w->rmax, 3) - pow(w->rmin, 3)));
+      r[n] = fmin(fmax(cbrt(pow(w->rmin, 3) + x[0] * (pow(w->rmax, 3) - pow(w->rmin, 3))), w->rmin), w->rmax);
       th[n] = (w->th_lo > 0.0 || w->th_hi < M_PI) ?
               fmin(fmax(acos(cos(w->th_lo) - x[1] * (cos(w->th_lo) - cos(w->th_hi))), w->th_lo), w->th_hi) :
               acos(1.0 - 2.0 * x[1]);

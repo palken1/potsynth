@@ -205,17 +205,21 @@ def _truncate(coef, lmin, lmax, mmax):
     return coef[..., np.concatenate(sel)] if sel else coef[..., :0]
 
 
-def _coefficients(coef, lmin, lmax, mmax, name="coef"):
-    """Coefficient vector, lmax and mmax from a vector in the layout of idx() or a tuple
-    (C, S) of arrays indexed [l, m]. A complete vector of a higher degree is truncated
-    to lmax and mmax."""
-    if isinstance(coef, tuple):
+def _coefficients(coef, lmin, lmax, mmax, name="coef", vector=False):
+    """Coefficient vector, lmax and mmax from a vector in the layout of idx() or a pair
+    (C, S) of arrays indexed [l, m] (a tuple or a list). A complete vector of a higher
+    degree is truncated to lmax and mmax. vector: the coefficients of one set, which
+    must have one dimension (a 2-D array is then an error, not a stack of vectors)."""
+    if isinstance(coef, (tuple, list)) and len(coef) == 2 and np.ndim(coef[0]) == 2:
         C, S = coef
         lmax = np.asarray(C).shape[0] - 1 if lmax is None else lmax
         mmax = lmax if mmax is None else mmax
         coef = coef_vector(C, S, lmin=lmin, lmax=lmax, mmax=mmax)
     else:
         coef = np.asarray(coef, dtype=float)
+        if vector and coef.ndim != 1:
+            raise ValueError(f"{name} has shape {coef.shape}: give a vector in the layout of idx(), "
+                             "or a pair (C, S) of arrays indexed [l, m]")
         lmax = _lmax_of(coef.shape[-1], lmin) if lmax is None else lmax
         mmax = lmax if mmax is None else mmax
     if coef.shape[-1] > nlm(lmin, lmax, mmax):
@@ -403,9 +407,18 @@ class Radial:
         return callback
 
 
+def _no_copy(self):
+    """__reduce__ of the objects that own memory of the C library: a copy would free it
+    a second time. It also stops copy.deepcopy() and pickle of a model."""
+    raise TypeError("a potsynth model cannot be copied or pickled (it owns a model of the C library): "
+                    "set it up again, or write it with write() and read it with potsynth.read()")
+
+
 class _ModelHandle:
     """Owns a C model workspace; freed when the last user (the model object and the
     evaluation workspaces of its threads) is gone."""
+
+    __reduce__ = _no_copy
 
     def __init__(self, ptr):
         self.ptr = ptr
@@ -418,6 +431,8 @@ class _ModelHandle:
 
 class _EvalWorkspace:
     """One C evaluation workspace on a model (one per Python thread)."""
+
+    __reduce__ = _no_copy
 
     def __init__(self, model, chunk):
         self._model = model                # keeps the model alive while this exists
@@ -560,7 +575,9 @@ class _Evaluator:
         status = lib.potsynth_write(os.fsencode(filename), self._open())
         if status:
             _raise(status, "potsynth_write")
-        meta = {"potsynth": _lib.VERSION, "model": type(self).__name__, "outputs": list(self.outputs)}
+        # a model that was read keeps the kind of the model that was written
+        meta = {"potsynth": _lib.VERSION, "model": getattr(self, "model", None) or type(self).__name__,
+                "outputs": list(self.outputs)}
         if getattr(self, "quantities", None) is not None:
             meta["quantities"] = list(self.quantities)
         if getattr(self, "nexp", None) is not None:
@@ -690,7 +707,7 @@ class Model(_Evaluator):
     def __init__(self, coef, functionals, *, a, lmin, lmax=None, mmax=None, rmin=None, rmax=None,
                  names=None, **options):
         names = _names(names, len(functionals), "functionals")
-        coef, lmax, mmax = _coefficients(coef, lmin, lmax, mmax)
+        coef, lmax, mmax = _coefficients(coef, lmin, lmax, mmax, vector=True)
         rmin, rmax = _range(rmin, rmax)
         p, chunk = _options(options)
 

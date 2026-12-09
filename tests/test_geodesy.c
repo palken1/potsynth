@@ -165,6 +165,15 @@ test_geodesy(void)
       ps_test_int(potsynth_normal_gravity(1, &lat, NULL, &gam), POTSYNTH_EINVAL,
                   "geodesy: NULL ellipsoid (normal_gravity)");
       test_last_error();
+
+      /* the series of the derived constants do not converge for such a flattening */
+      {
+        potsynth_ellipsoid flat = potsynth_wgs84;
+
+        flat.f = 0.4;
+        ps_test_int(potsynth_normal_zonals(&flat, 2, Cz), POTSYNTH_EINVAL, "geodesy: flattening 0.4 rejected");
+        test_last_error();
+      }
     }
 
     free(coef);

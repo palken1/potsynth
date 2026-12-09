@@ -16,11 +16,6 @@
 static int auto_method(const size_t lmax, const size_t nfunc, const potsynth_parameters * params);
 static int tol_status(const potsynth_workspace * w, double * claim);
 
-/*
-potsynth_default_parameters()
-  Return default parameters
-*/
-
 /* 1 if a reserved field of the parameters is not zero */
 static int
 parameters_reserved(const potsynth_parameters * p)
@@ -35,6 +30,11 @@ parameters_reserved(const potsynth_parameters * p)
 
   return 0;
 }
+
+/*
+potsynth_default_parameters()
+  Return default parameters
+*/
 
 potsynth_parameters
 potsynth_default_parameters(void)
@@ -68,15 +68,16 @@ Inputs: lmin - minimum SH degree
 size_t
 potsynth_nlm(const size_t lmin, const size_t lmax, const size_t mmax)
 {
-  size_t l, sum = 0;
-
-  for (l = lmin; l <= lmax; ++l)
-    {
-      const size_t M = (l < mmax) ? l : mmax;
-      sum += 2 * M + 1;
-    }
-
-  return sum;
+  /* sum of 2 min(l, mmax) + 1 over l = lmin..lmax, in closed form: the function is
+   * also called with degrees that have not been checked */
+  if (lmin > lmax)
+    return 0;
+  else if (mmax >= lmax)
+    return (lmax + 1) * (lmax + 1) - lmin * lmin;
+  else if (lmin > mmax)
+    return (lmax - lmin + 1) * (2 * mmax + 1);
+  else
+    return (mmax + 1) * (mmax + 1) - lmin * lmin + (lmax - mmax) * (2 * mmax + 1);
 }
 
 /*
@@ -225,8 +226,8 @@ potsynth_alloc_sets(const size_t lmin, const size_t lmax, const size_t mmax,
 setp_check()
   Check the arguments of potsynth_alloc_setp()
 
-Inputs: p     - parameters
-        npart - (output) number of terms of all outputs
+Inputs: params - parameters
+        npart  - (output) number of terms of all outputs
         (the other arguments as potsynth_alloc_setp())
 
 Return: success or error (reported)
@@ -801,18 +802,21 @@ tol_status(const potsynth_workspace * w, double * claim)
   const double err = w->radial_workspace_p->err, chk = w->check_err, eps = w->params.eps;
   int flags = 0;
 
-  *claim = (err >= 0.0 || chk >= 0.0) ? eps : -1.0;
+  /* -1: not known. An error that is not a number counts as a tolerance not reached */
+  const int have_err = !(err < 0.0), have_chk = !(chk < 0.0);
 
-  if (err >= 0.0)
+  *claim = (have_err || have_chk) ? eps : -1.0;
+
+  if (have_err)
     {
-      if (err > potsynth_radial_tol(&(w->params)))
+      if (!(err <= potsynth_radial_tol(&(w->params))))
         flags |= POTSYNTH_TOL_RADIAL;
       *claim = fmax(*claim, 2.0 * err);
     }
 
-  if (chk >= 0.0)
+  if (have_chk)
     {
-      if (chk > eps)
+      if (!(chk <= eps))
         flags |= POTSYNTH_TOL_CHECK;
       *claim = fmax(*claim, chk);
     }

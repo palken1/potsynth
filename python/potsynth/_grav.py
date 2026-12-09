@@ -90,7 +90,7 @@ class GravModel(_FieldModel):
     Calling the model with (r [m], theta [rad, colatitude], phi [rad]) returns a named
     tuple with the requested quantities in the order V, g_r, g_theta, g_phi, T_rr, ...,
     T_pp, T_tt_minus_pp, each once and with the broadcast shape of the inputs. g = grad V:
-    g_r is negative (toward the center) and g_theta is positive southwards. model.outputs
+    g_r is negative (toward the center) and g_theta is positive southward. model.outputs
     names the outputs, and model.quantities holds the requested quantities.
 
     With the central term, T_tt and T_pp are much larger than their difference (about 300
@@ -101,7 +101,7 @@ class GravModel(_FieldModel):
     def __init__(self, coef, GM, a, *, lmax=None, lmin=0, mmax=None, quantities="V,g", rmin=None, rmax=None,
                  **options):
         flags, names = _quantity_flags(quantities, _QUANTITIES, _ORDER)
-        coef, lmax, mmax = _coefficients(coef, lmin, lmax, mmax)
+        coef, lmax, mmax = _coefficients(coef, lmin, lmax, mmax, vector=True)
         rmin, rmax = _range(rmin, rmax)
         p, chunk = _options(options)
 

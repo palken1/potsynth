@@ -134,9 +134,10 @@ potsynth_radial_alloc(const double u0, const double u1, const size_t lmin, const
     {
       POTSYNTH_ERROR_NULL ("negative powers of a/r are not supported", POTSYNTH_EINVAL);
     }
-  else if (!isfinite(pow(u1, (double) lmax + maxpow)))
+  else if (!isfinite(pow(u1, 2.0 * ((double) lmax + maxpow))))
     {
-      POTSYNTH_ERROR_NULL ("(a/r)^lmax overflows: rmin is too small", POTSYNTH_EINVAL);
+      /* the bound of the radial error sums squares of (a/r)^(l + p) */
+      POTSYNTH_ERROR_NULL ("(a/r)^(2 lmax) overflows: rmin is too small", POTSYNTH_EINVAL);
     }
 
   w = calloc(1, sizeof(potsynth_radial_workspace));

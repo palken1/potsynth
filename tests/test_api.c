@@ -240,6 +240,17 @@ test_api(void)
       }
 
     ps_test(nfail, "api: potsynth_idx / potsynth_nlm (%d failures)", nfail);
+
+    /* a degree far beyond the limit is refused at once (the count is a closed form) */
+    {
+      const potsynth_functional f1 = { 1, NULL, POTSYNTH_THETA_P, 0 };
+
+      (void) potsynth_nlm(0, (size_t) -1, 0);
+      test_last_error();
+      ps_test(potsynth_alloc(0, (size_t) -1 / 4, 0, gh, a, rmin, rmax, 1, &f1, NULL) != NULL,
+              "api: lmax far beyond the limit rejected");
+      ps_test_int(test_last_error(), POTSYNTH_EUNSUP, "api: lmax far beyond the limit, error code");
+    }
   }
 
   potsynth_eval_free(ew);

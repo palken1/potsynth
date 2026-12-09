@@ -206,7 +206,7 @@ shc_read_coef(FILE * fp, const char * filename, const long lmax_file, potsynth_s
         err = "unexpected extra column";
       else if (potsynth_parse_long(tl, &l) || potsynth_parse_long(tm, &m) || potsynth_parse_double(tv, &value))
         err = "expected 'l m value'";
-      else if (l < (long) shc->lmin || l > lmax_file || labs(m) > l)
+      else if (l < (long) shc->lmin || l > lmax_file || m > l || m < -l)
         err = "degree/order outside the range of the header";
       else if (!isfinite(value))
         err = "non-finite coefficient";

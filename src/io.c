@@ -319,8 +319,10 @@ potsynth_read(const char * filename, const potsynth_radial * radial, const int n
 
   if (ok)
     {
-      rad->basis = potsynth_aligned_calloc(nbasis * sizeof(double));
-      w->grid = potsynth_aligned_calloc(ngrid * sizeof(double));
+      /* not zeroed: both are read whole, and a damaged file must not make the process
+       * write to all the memory its header claims */
+      rad->basis = potsynth_aligned_alloc(nbasis * sizeof(double));
+      w->grid = potsynth_aligned_alloc(ngrid * sizeof(double));
       if (hu[HU_FLAGS] & IO_FLAG_MAP)
         w->omap = malloc(w->nout * w->nfunc * sizeof(double));
 

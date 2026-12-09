@@ -203,6 +203,82 @@ test_eval_chunks(void)
   free(B);
 }
 
+/* shells from one unit in the last place to 10 m thick: the set-up succeeds, the two
+ * ends of the shell are accepted, and the values are those of the direct sum. A shell
+ * so far inside the reference radius that the square of (a/r)^lmax overflows is refused */
+static void
+test_eval_thin(void)
+{
+  const double a = 6371.2, rmin = 6800.0;
+  const size_t L = 20, L2 = 360;
+  double * gh = test_random_coef(1, L, L);
+  double * gh2 = test_random_coef(1, L2, L2);
+  const double theta[3] = { 1.0, 1.1, 1.2 }, phi[3] = { 0.3, 0.4, 0.5 };
+  potsynth_parameters params = potsynth_default_parameters();
+  potsynth_workspace * wd;
+  potsynth_eval_workspace * ewd;
+  double emax = 0.0, bmax = 0.0;
+  int nfail = 0;
+  size_t k, i;
+
+  params.method = POTSYNTH_METHOD_DIRECT;
+  wd = potsynth_mag_alloc(1, L, L, gh, a, 0.0, 0.0, POTSYNTH_MAG_B, &params);
+  ewd = potsynth_eval_alloc(0, wd);
+
+  params.method = POTSYNTH_METHOD_FAST;
+
+  for (k = 0; k < 50; ++k)
+    {
+      /* 1 to 40 units in the last place, then 1e-11 to 0.01 km */
+      const double rmax = (k < 40) ? rmin * (1.0 + (double) (k + 1) * DBL_EPSILON) : rmin + pow(10.0, (double) k - 51.0);
+      const double r[3] = { rmin, rmax, 0.5 * (rmin + rmax) };
+      potsynth_workspace * w = potsynth_mag_alloc(1, L, L, gh, a, rmin, rmax, POTSYNTH_MAG_B, &params);
+      double F[9], D[9];
+
+      if (w == NULL)
+        {
+          ++nfail;
+          test_last_error();
+          continue;
+        }
+      else
+        {
+          potsynth_eval_workspace * ew = potsynth_eval_alloc(0, w);
+
+          if (potsynth_eval(3, r, theta, phi, F, ew) != POTSYNTH_SUCCESS)
+            {
+              ++nfail;
+              test_last_error();
+            }
+          else
+            {
+              potsynth_eval(3, r, theta, phi, D, ewd);
+              for (i = 0; i < 9; ++i)
+                {
+                  emax = fmax(emax, fabs(F[i] - D[i]));
+                  bmax = fmax(bmax, fabs(D[i]));
+                }
+            }
+
+          potsynth_eval_free(ew);
+          potsynth_free(w);
+        }
+    }
+
+  ps_test(nfail, "eval: thin shells and their ends accepted (%d of 50 refused)", nfail);
+  ps_test(!(emax <= 1.0e-9 * bmax), "eval: thin shells, fast vs direct (difference %.2e)", emax / bmax);
+
+  test_last_error();
+  ps_test(potsynth_mag_alloc(1, L2, L2, gh2, a, 0.30 * a, 0.31 * a, POTSYNTH_MAG_B, &params) != NULL,
+          "eval: shell far inside the reference radius refused");
+  ps_test_int(test_last_error(), POTSYNTH_EINVAL, "eval: shell far inside the reference radius, error code");
+
+  potsynth_eval_free(ewd);
+  potsynth_free(wd);
+  free(gh);
+  free(gh2);
+}
+
 static void
 test_eval(void)
 {
@@ -258,4 +334,5 @@ test_eval(void)
   test_eval_model("7 functionals L=70", 1, 70, 70, a, a + 500.0, 7, all, 1.0e-12, 1.0e-11);
 
   test_eval_chunks();
+  test_eval_thin();
 }

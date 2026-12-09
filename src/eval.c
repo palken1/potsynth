@@ -509,7 +509,6 @@ window_origin(const double theta, const double phi, long * l1, long * l2, const 
   *l2 = (c1 < w->col_lo) ? w->col_lo : ((c1 > cmax) ? cmax : c1);
 }
 
-/* validate all points before any output is written */
 /* 1 if the points of a model with radial functions of the caller are checked against
  * [rmin, rmax] (given), 0 if against the functions themselves; a model with no radial
  * dependence (rfn NULL) needs neither */
@@ -571,6 +570,13 @@ validate_point(const double ri, const double ti, const double pf, double * scrat
     {
       const potsynth_radial_workspace * rad = w->radial_workspace_p;
       const double u = w->a / ri;
+
+      /* inside the range given at set-up. The tests in a/r below allow for the rounding
+       * of a radius at an end of the shell, relative to its width; in a shell a few units
+       * in the last place thick the rounding of its center is a fraction of the width,
+       * and they would refuse its ends */
+      if (ri >= w->rmin && ri <= w->rmax)
+        return POINT_OK;
 
       if (rad->ud > 0.0)
         {
@@ -1493,12 +1499,12 @@ eval_direct(const size_t n, const double * r, const double * theta, const double
 {
   const potsynth_workspace * w = ew->w;
   const size_t nfunc = w->nfunc;
-  const long nblk = (long) ((n + POTSYNTH_NB - 1) / POTSYNTH_NB);
+  const ptrdiff_t nblk = (ptrdiff_t) ((n + POTSYNTH_NB - 1) / POTSYNTH_NB); /* long has 32 bits on Windows */
   /* units of 16 blocks keep the scheduling cost low for many points; a few thousand
    * points (e.g. the window check after set-up) are shared out block by block */
-  const int unit = (nblk >= 64L * ew->nthreads) ? 16 : 1;
+  const int unit = (nblk >= (ptrdiff_t) 64 * ew->nthreads) ? 16 : 1;
   int fail = 0;
-  long blk;
+  ptrdiff_t blk;
 
 #pragma omp parallel for private(blk) schedule(dynamic, unit) num_threads(ew->nthreads) reduction(|:fail) if (nblk > 1)
   for (blk = 0; blk < nblk; ++blk)

@@ -172,6 +172,15 @@ test_shc(void)
   test_shc_write("1 1 1 1 1\n2015.0\n1 0 1.0\n1 2 2.0\n1 -1 3.0\n");
   test_shc_fail("order out of range", POTSYNTH_EFILE);
 
+  /* an order without an absolute value */
+  test_shc_write("1 1 1 1 1\n2015.0\n1 0 1.0\n1 -9223372036854775808 2.0\n1 -1 3.0\n");
+  test_shc_fail("most negative order", POTSYNTH_EFILE);
+
+  /* a number that does not fit a token is not cut and read */
+  test_shc_write("1 1 1 1 1\n2015.0\n1 0 1.0\n"
+                 "1 1 2.0000000000000000000000000000000000000000000000000000000000000000000000000e5\n1 -1 3.0\n");
+  test_shc_fail("number longer than a token", POTSYNTH_EFILE);
+
   /* two value columns in a one-epoch file */
   test_shc_write("1 1 1 1 1\n2015.0\n1 0 1.0 2.0\n1 1 2.0\n1 -1 3.0\n");
   test_shc_fail("extra column", POTSYNTH_EFILE);
