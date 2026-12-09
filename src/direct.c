@@ -431,6 +431,14 @@ Inputs: acc - sums of direct_sums()
         res - (input/output) functionals, res[(c*nsetr + i)*NB + j]
 */
 
+/* a*b + c with one rounding where the hardware has fused multiply-add, as ALF_FMA in
+ * alf.c; without it (and with MSVC) a*b + c, which no compiler then fuses */
+#if defined(POTSYNTH_HAVE_FMA) && !defined(_MSC_VER)
+#define DIRECT_FMA(a, b, c) fma((a), (b), (c))
+#else
+#define DIRECT_FMA(a, b, c) ((a) * (b) + (c))
+#endif
+
 static void
 direct_apply(const size_t m, const direct_points * P, const double * acc, double * restrict res,
              const potsynth_workspace * w)
@@ -452,18 +460,18 @@ direct_apply(const size_t m, const direct_points * P, const double * acc, double
       if (m < 2 && ot->sdef == 2)
         continue;
 
-      /* The multiply-adds are written as fma(). A compiler may vectorize this loop for
+      /* The multiply-adds are written as DIRECT_FMA(). A compiler may vectorize this loop for
        * some terms and not for others (with AVX-512, by the run-time check that rr does
        * not overlap aa and bb), and it would otherwise fuse them differently in the two
        * versions: a functional's value would then depend on the other functionals of the
        * model */
       for (j = 0; j < POTSYNTH_NB; ++j)
         {
-          const double v = fma(aa[j], cm[j], bb[j] * sm[j]);
+          const double v = DIRECT_FMA(aa[j], cm[j], bb[j] * sm[j]);
 
           if (m == 0)
             {
-              rr[j] = ot->xpow ? fma(v, x[j], rr[j]) : rr[j] + v;
+              rr[j] = ot->xpow ? DIRECT_FMA(v, x[j], rr[j]) : rr[j] + v;
             }
           else
             {
@@ -474,7 +482,7 @@ direct_apply(const size_t m, const direct_points * P, const double * acc, double
               if (ot->xpow)
                 mant *= x[j];
 
-              rr[j] = (expo == 0) ? fma(v, mant, rr[j]) : rr[j] + ldexp(v * mant, expo);
+              rr[j] = (expo == 0) ? DIRECT_FMA(v, mant, rr[j]) : rr[j] + ldexp(v * mant, expo);
             }
         }
     }

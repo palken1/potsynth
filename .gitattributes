@@ -1,2 +1,4 @@
-# not part of a release archive (git archive, and the archive of a tag)
-/prototype export-ignore
+# not part of a release archive (git archive, and the archive of a tag): the prototype,
+# except the extended-precision synthesis that tests/gen_reference.py uses
+/prototype/** export-ignore
+/prototype/refld.py -export-ignore

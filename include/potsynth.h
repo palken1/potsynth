@@ -197,8 +197,8 @@ typedef struct
   size_t nout;         /* outputs per point written by potsynth_eval() (= nfunc, or more with
                            a front-end output map, e.g. 6 tensor components from 5 functionals) */
   int method;           /* method selected (POTSYNTH_METHOD_FAST or POTSYNTH_METHOD_DIRECT). The
-                           fields from w to tol_status describe the fast method, and are 0
-                           for the direct method */
+                           fields w to grid_bytes and err_radial to tol_status describe the
+                           fast method, and are 0 for the direct method */
   int w;                /* window width */
   double sigma;         /* oversampling factor */
   size_t rho;           /* number of radial functions */
@@ -219,7 +219,7 @@ typedef struct
   double eps_claim;     /* smallest eps the set-up supports: the largest of eps, 2 err_radial
                            and err_check (of those that are known). Equal to eps when
                            tol_status is 0 and rank_tol is not above eps / 2; -1 if neither
-                           error is known */
+                           error is known; HUGE_VAL if an error is not a number */
   int tol_status;       /* 0, or the sum of the POTSYNTH_TOL_xxx of the tolerances that were not
                            reached. The set-up then succeeded and reported POTSYNTH_ETOL once
                            through the warning handler */

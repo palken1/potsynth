@@ -122,11 +122,12 @@ function(potsynth_target_options target)
     # which halves the speed of every inner loop)
     target_compile_options(${target} PRIVATE -Wall -Wextra -fno-math-errno)
     if(POTSYNTH_NO_VECEXT)
-      # the portable kernels: no fusion by the compiler (the code calls fma() where it
-      # wants one). A compiler can make several copies of a loop, vectorized or not,
-      # and fuse the multiply-adds in some of them only, so that a functional's value
-      # would depend on the other functionals of the model; with AVX-512 and newer
-      # compilers it does
+      # the portable kernels: no fusion by the compiler. A compiler can make several
+      # copies of a loop, vectorized or not, and fuse the multiply-adds in some of them
+      # only, so that a functional's value would depend on the other functionals of the
+      # model; with AVX-512 and newer compilers it does. Only the multiply-adds written
+      # as fma() (the Legendre columns, the direct sum) are fused; the other portable
+      # kernels have none, so this build is slower than the vector build
       target_compile_options(${target} PRIVATE -ffp-contract=off)
     else()
       target_compile_options(${target} PRIVATE -ffp-contract=fast)

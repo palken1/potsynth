@@ -319,6 +319,25 @@ test_robust(void)
               info.err_radial);
       ps_test(!(info.err_check > 0.0 && info.err_check <= params.eps), "robust: err_check %g within eps",
               info.err_check);
+
+      /* an error that is not a number: the tolerance is flagged, and no eps is claimed */
+      {
+        const double chk = w->check_err, err = w->radial_workspace_p->err;
+
+        w->check_err = NAN;
+        potsynth_get_info(&info, w);
+        ps_test(!(info.tol_status & POTSYNTH_TOL_CHECK) || info.eps_claim != HUGE_VAL,
+                "robust: err_check NaN flagged, eps_claim inf (status %d, claim %g)", info.tol_status,
+                info.eps_claim);
+        w->check_err = chk;
+        w->radial_workspace_p->err = NAN;
+        potsynth_get_info(&info, w);
+        ps_test(!(info.tol_status & POTSYNTH_TOL_RADIAL) || info.eps_claim != HUGE_VAL,
+                "robust: err_radial NaN flagged, eps_claim inf (status %d, claim %g)", info.tol_status,
+                info.eps_claim);
+        w->radial_workspace_p->err = err;
+      }
+
       potsynth_free(w);
     }
 

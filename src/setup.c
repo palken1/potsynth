@@ -800,8 +800,9 @@ Inputs: w     - workspace (fast method)
         claim - (output) smallest eps the set-up supports: the largest of eps,
                 twice the bound of the radial error (the radial step has half of
                 eps) and the error of the check after set-up, of those that are
-                known; -1 if neither is known (a model read from a file, or radial
-                functions of the caller with a given window width)
+                known; -1 if neither is known (radial functions of the caller with
+                a given window width, or a model file written before the errors were
+                stored); HUGE_VAL if an error is not a number
 
 Return: 0, or the sum of POTSYNTH_TOL_RADIAL (the bound of the radial error is
 above the tolerance of the radial step) and POTSYNTH_TOL_CHECK (the error of
@@ -832,6 +833,10 @@ tol_status(const potsynth_workspace * w, double * claim)
         flags |= POTSYNTH_TOL_CHECK;
       *claim = fmax(*claim, chk);
     }
+
+  /* fmax() ignores a NaN: an error that is not a number supports no eps */
+  if (isnan(err) || isnan(chk))
+    *claim = HUGE_VAL;
 
   return flags;
 }
