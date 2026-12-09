@@ -109,8 +109,8 @@ POTSYNTH_API int potsynth_normal_gravity(const size_t n, const double * lat, con
 /* gfc.c */
 
 /* Read a static model from an ICGEM .gfc file; lmax truncates it, 0 = max_degree of the
- * file. The tide system is reported, not converted. Free with potsynth_gfc_free() (NULL
- * is ignored) */
+ * file, and an lmax above that is an error. The tide system is reported, not converted.
+ * Free with potsynth_gfc_free() (NULL is ignored) */
 POTSYNTH_API potsynth_gfc * potsynth_gfc_read(const char * filename, const size_t lmax);
 POTSYNTH_API void potsynth_gfc_free(potsynth_gfc * gfc);
 

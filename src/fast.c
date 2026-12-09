@@ -48,10 +48,10 @@ typedef struct
   double * W;           /* weights, 2*nterm rows of length lmax+1 */
   size_t * n0;          /* first index (l - m) of each term, length nterm */
   int * src;            /* column of each term (POTSYNTH_COL_xxx), length nterm */
-  double * Q;           /* column values, (lmax+1)*POTSYNTH_NB */
-  double * E;           /* column values, (lmax+1)*POTSYNTH_NB */
-  double * G;           /* column values, (lmax+1)*POTSYNTH_NB, or NULL */
-  double * acc;         /* sums of one node block, 4*nterm*POTSYNTH_NB */
+  double * Q;           /* column values of two node blocks, 2*(lmax+1)*POTSYNTH_NB */
+  double * E;           /* column values, as Q, or NULL */
+  double * G;           /* column values, as Q, or NULL */
+  double * acc;         /* sums of two node blocks, 8*nterm*POTSYNTH_NB */
   double * S;           /* quadrant sums, 4*nterm*nqp */
   double * H;           /* doubled-sphere functions of a group of layers, FAST_TBLK*Nt complex */
   double * Z;           /* fine theta grid of each layer, nlay*nf1 complex */
@@ -434,38 +434,6 @@ fast_state_free(fast_state_t * state)
 }
 
 /*
-fast_order()
-  Steps 1-4 for one order m: fill the half-complex slots of all stored rows
-
-Inputs: m      - SH order
-        state  - shared set-up data
-        thread - per-thread buffers
-        w      - workspace
-
-Notes:
-1) Pair k = (c, i) of functional c and radial function i has weight rows
-A (cos m phi) and B (sin m phi); the angular function is
-G = Re[ (S_A - i S_B) e^{i m phi} ]. Each layer is the sum of its terms (one
-for P, P/sin, dP/dtheta; three for S2A, two for S2B), each accumulated
-separately and multiplied by its power of sin(theta) (and x) at the node
-
-2) Values on the doubled sphere from the quadrant sums E (l-m even) and
-O (l-m odd) of the combined terms, with sigma = (-1)^m for P, S2A, S2B and
-(-1)^(m-1) for P/sin, dP/dtheta:
-
-theta_j       : E + O
-pi - theta_j  : E - O  (P, P/sin, S2A),  O - E  (dP/dtheta, S2B)
-2pi - theta_j : sigma * value at theta_j
-pi + theta_j  : sigma * value at pi - theta_j
-
-Under theta -> pi - theta, Q has the parity (-1)^(l-m) in x, E and G the
-opposite parity, and a factor x changes sign; every term of S2A then
-follows E - O and every term of S2B O - E. Under theta -> 2pi - theta only
-the power of sin(theta) changes sign, and the powers of all terms of a
-functional have the parity of m (S2A, S2B).
-*/
-
-/*
 order_sums()
   Step 1 for one order: the weight rows of the terms, the column recursion at the
 nodes of the first quadrant and the sums over l of every term, split by the
@@ -751,6 +719,38 @@ order_store(const size_t m, const fast_thread * thread, potsynth_workspace * w)
         }
     }
 }
+
+/*
+fast_order()
+  Steps 1-4 for one order m: fill the half-complex slots of all stored rows
+
+Inputs: m      - SH order
+        state  - shared set-up data
+        thread - per-thread buffers
+        w      - workspace
+
+Notes:
+1) Pair k = (c, i) of functional c and radial function i has weight rows
+A (cos m phi) and B (sin m phi); the angular function is
+G = Re[ (S_A - i S_B) e^{i m phi} ]. Each layer is the sum of its terms (one
+for P, P/sin, dP/dtheta; three for S2A, two for S2B), each accumulated
+separately and multiplied by its power of sin(theta) (and x) at the node
+
+2) Values on the doubled sphere from the quadrant sums E (l-m even) and
+O (l-m odd) of the combined terms, with sigma = (-1)^m for P, S2A, S2B and
+(-1)^(m-1) for P/sin, dP/dtheta:
+
+theta_j       : E + O
+pi - theta_j  : E - O  (P, P/sin, S2A),  O - E  (dP/dtheta, S2B)
+2pi - theta_j : sigma * value at theta_j
+pi + theta_j  : sigma * value at pi - theta_j
+
+Under theta -> pi - theta, Q has the parity (-1)^(l-m) in x, E and G the
+opposite parity, and a factor x changes sign; every term of S2A then
+follows E - O and every term of S2B O - E. Under theta -> 2pi - theta only
+the power of sin(theta) changes sign, and the powers of all terms of a
+functional have the parity of m (S2A, S2B).
+*/
 
 static int
 fast_order(const size_t m, const fast_state_t * state, fast_thread * thread, potsynth_workspace * w)

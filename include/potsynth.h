@@ -175,7 +175,7 @@ typedef struct
   double eps;           /* requested accuracy relative to max of each irreducible component, default 1e-10 */
   int method;           /* POTSYNTH_METHOD_xxx, default POTSYNTH_METHOD_AUTO */
   double sigma;         /* grid oversampling factor, at least 1; 0 = default (2) */
-  int w;                /* window width; 0 = chosen from eps */
+  int w;                /* window width, 2 to 32; 0 = chosen from eps */
   double rank_tol;      /* tolerance of the bound of the radial error; 0 = 0.5 * eps */
   int nthreads;         /* OpenMP threads; 0 = all available */
   size_t npts_hint;     /* expected number of evaluation points, used by METHOD_AUTO to
@@ -195,7 +195,9 @@ typedef struct
   size_t nfunc;         /* number of functionals */
   size_t nout;         /* outputs per point written by potsynth_eval() (= nfunc, or more with
                            a front-end output map, e.g. 6 tensor components from 5 functionals) */
-  int method;           /* method selected (POTSYNTH_METHOD_FAST or POTSYNTH_METHOD_DIRECT) */
+  int method;           /* method selected (POTSYNTH_METHOD_FAST or POTSYNTH_METHOD_DIRECT). The
+                           fields from w to tol_status describe the fast method, and are 0
+                           for the direct method */
   int w;                /* window width */
   double sigma;         /* oversampling factor */
   size_t rho;           /* number of radial functions */
@@ -371,7 +373,10 @@ POTSYNTH_API int potsynth_eval_set_threads(potsynth_eval_workspace * ew, const i
  * All points are checked before anything is written: POTSYNTH_EDOM, with the first
  * such point in the message, if theta is outside [0, pi] or the colatitude range of the
  * model, r <= 0, or (fast method) r is outside [rmin, rmax]; the whole call then
- * fails. The outputs of a point with a NaN or infinite coordinate are NaN (no error) */
+ * fails. The outputs of a point with a NaN or infinite coordinate are NaN (no error).
+ * POTSYNTH_ENOMEM, also before anything is written, if the sort arrays of the fast
+ * method cannot be allocated: they are allocated by the first call with that many
+ * points, about 10 bytes for each point of a chunk */
 POTSYNTH_API int potsynth_eval(const size_t n, const double * r, const double * theta, const double * phi,
                                double * out, potsynth_eval_workspace * ew);
 POTSYNTH_API int potsynth_eval_rows(const size_t n, const double * r, const double * theta, const double * phi,

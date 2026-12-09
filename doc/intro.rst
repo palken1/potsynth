@@ -55,8 +55,9 @@ select one:
   nearby grid values, plus a few radial basis functions (see :ref:`algorithm`).
 
   - The cost per point does not depend on :math:`L`.
-  - The only approximation is the width :math:`w` of that sum, which sets the accuracy
-    from :math:`10^{-4}` to about :math:`5 \times 10^{-15}`.
+  - The accuracy is set by one tolerance, from which the width :math:`w` of that sum and
+    the number of radial functions are chosen: from :math:`10^{-4}` down to
+    :math:`10^{-12}`, and :math:`10^{-13}` on satellite shells (see :ref:`usage`).
 
 Both methods are:
 
@@ -65,8 +66,8 @@ Both methods are:
   computed by dividing by :math:`\sin\theta`.
 - **Double precision throughout,** using the Holmes & Featherstone (2002) recursions
   with exact power-of-two scaling. They are valid up to degree :math:`L = 2800`.
-- **Thread-safe:** a model built once can be shared by any number of threads, and
-  evaluation never allocates memory.
+- **Thread-safe:** a model built once can be shared by any number of threads, each with
+  its own evaluation workspace.
 - **Free of required dependencies:** written in C11 (with one C++11 file, the interface
   to the bundled FFT), with optional OpenMP.
 

@@ -254,7 +254,8 @@ struct potsynth_eval_workspace
   double * tscratch;    /* per-thread scratch space, nalloc * tstride */
   size_t tstride;       /* doubles of scratch per thread */
   double * rscratch;    /* radial functions of the caller at a point (validation), length nrad, or NULL */
-  double * oscratch;    /* functional values of a point for the output map, nthreads * nfunc, or NULL */
+  double * oscratch;    /* functional values of a point for the output map, one row of whole cache
+                           lines per thread (nalloc rows), or NULL */
 };
 
 /* exponential of semicircle window phi(z) = exp(beta (sqrt(1 - z^2) - 1)) */

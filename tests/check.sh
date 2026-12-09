@@ -87,7 +87,7 @@ for cfg in $CONFIGS; do
   fi
   grep -E "warning" "$dir.build.log" || true
 
-  # ThreadSanitizer cannot cope with the address-space randomisation of recent
+  # ThreadSanitizer cannot cope with the address-space randomization of recent
   # Linux kernels ("unexpected memory mapping"): run without ASLR
   run=""
   case $cfg in tsan*) tsan=1 ;; *) tsan=0 ;; esac

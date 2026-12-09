@@ -56,9 +56,10 @@ The library uses two opaque objects:
    that calls :c:func:`potsynth_eval` or :c:func:`potsynth_eval_rows` at the same time
    as others needs its own.
 
-Evaluation never allocates memory. All allocation happens in the ``*_alloc``
-functions. Within one call, :c:func:`potsynth_eval` uses the number of OpenMP
-threads given in the parameters.
+All allocation happens in the ``*_alloc`` functions, with one exception: the sort
+arrays of the fast method are allocated by the first call of :c:func:`potsynth_eval`
+with that many points (see :c:func:`potsynth_eval_alloc`). Within one call,
+:c:func:`potsynth_eval` uses the number of OpenMP threads given in the parameters.
 
 Errors
 ======
@@ -209,8 +210,10 @@ Parameters
       functionals (:math:`V`, :math:`B_r`, :math:`g_r`, :math:`T_{rr}`) relative to their own
       maximum, horizontal components relative to the maximum of the horizontal vector
       (e.g. :math:`B_\theta` and :math:`B_\phi` relative to :math:`\max|\mathbf{B}_h|`), see
-      :ref:`accuracy`. Default :math:`10^{-10}`. Any value from about :math:`10^{-4}` down to
-      :math:`5 \times 10^{-15}` (the double-precision floor) is meaningful.
+      :ref:`accuracy`. Default :math:`10^{-10}`. In our tests every component met values
+      from about :math:`10^{-4}` down to :math:`10^{-12}` at all altitudes, and
+      :math:`10^{-13}` on satellite shells; a set-up that does not reach the value
+      succeeds and says so (``tol_status``).
 
    .. c:member:: int method
 
@@ -428,8 +431,8 @@ only:
 - coordinates are geocentric spherical, with :math:`r` in meters;
 - coefficients are used as given (no tide-system conversion).
 
-For disturbing quantities, subtract the normal field's even zonal coefficients before
-set-up.
+For disturbing quantities, subtract the normal field from the coefficients before
+set-up (:c:func:`potsynth_subtract_normal_field`).
 
 .. c:macro:: POTSYNTH_GRAV_V
 
@@ -443,7 +446,7 @@ set-up.
 .. c:macro:: POTSYNTH_GRAV_GH
 
    The horizontal acceleration :math:`(g_\theta, g_\phi)` (m/s\ :sup:`2`) alone, with
-   :math:`g_\theta` positive southwards.
+   :math:`g_\theta` positive southward.
 
 .. c:macro:: POTSYNTH_GRAV_G
 

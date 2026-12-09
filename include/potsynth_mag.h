@@ -66,7 +66,8 @@ POTSYNTH_API size_t potsynth_mag_nout(const int quantities);
 /* shc.c */
 
 /* Read a static model from a Swarm SHC file; lmax truncates it, 0 = all degrees of the
- * file. Free with potsynth_shc_free() (NULL is ignored) */
+ * file, and an lmax above those is an error. Free with potsynth_shc_free() (NULL is
+ * ignored) */
 POTSYNTH_API potsynth_shc * potsynth_shc_read(const char * filename, const size_t lmax);
 POTSYNTH_API void potsynth_shc_free(potsynth_shc * shc);
 

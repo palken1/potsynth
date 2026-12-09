@@ -155,7 +155,7 @@ main(int argc, char * argv[])
           (info.method == POTSYNTH_METHOD_FAST) ? "fast" : "direct", info.w, info.rho,
           info.grid_bytes / 1048576.0);
 
-  /* 4. evaluation: one evaluation workspace per calling thread; no allocation inside */
+  /* 4. evaluation: one evaluation workspace per calling thread */
   ew = potsynth_eval_alloc(0, w);
 
   t0 = now();

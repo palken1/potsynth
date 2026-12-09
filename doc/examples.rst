@@ -32,7 +32,7 @@ separately:
 
 .. literalinclude:: ../examples/example_mag.c
    :language: c
-   :lines: 19-
+   :lines: 21-
 
 Output:
 
@@ -115,7 +115,7 @@ C
 
 .. literalinclude:: ../examples/example_grav.c
    :language: c
-   :lines: 19-
+   :lines: 21-
 
 Output:
 

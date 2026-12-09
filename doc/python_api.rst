@@ -109,7 +109,7 @@ Magnetic models
    Reads a static model (one epoch, e.g. a lithospheric model such as LCS-1) from a
    Swarm SHC file, using the C reader (see :c:func:`potsynth_shc_read`), truncated at
    degree ``lmax`` (0 for all degrees). Malformed
-   files raise :py:exc:`PotsynthError` with the line number. Time-dependent files are
+   files raise :py:exc:`FileError` with the line number. Time-dependent files are
    not supported.
 
    :returns: :py:class:`ShcModel`
@@ -171,7 +171,7 @@ Gravity models
          ``T_tp``, ``T_pp``, ``T_tt_minus_pp``, each once and with the broadcast shape of
          the inputs.
          :math:`g_r` is negative (toward the center) and :math:`g_\theta` is positive
-         southwards.
+         southward.
 
    .. py:attribute:: outputs
 
@@ -195,7 +195,7 @@ Gravity models
 
    Reads a static gravity field model from an ICGEM ``.gfc`` file, using the C reader
    (see :c:func:`potsynth_gfc_read`), truncated at degree ``lmax`` (0 for all degrees).
-   Unnormalized files are converted. Malformed files raise :py:exc:`PotsynthError` with
+   Unnormalized files are converted. Malformed files raise :py:exc:`FileError` with
    the line number. Time-variable models are not supported.
 
    :returns: :py:class:`GfcModel`
@@ -207,10 +207,9 @@ Gravity models
    ``coef``: the fully normalized coefficients, indexed by :py:func:`idx`, with absent
    coefficients set to 0.
 
-   To compute disturbing quantities, subtract the normal field's even zonal coefficients
-   from ``coef`` before building the model, for example
-   ``coef[potsynth.idx(2, 0, 0, lmax)] -= C20_normal``. The normal coefficients must
-   first be rescaled to the model's ``GM`` and ``a``.
+   To compute disturbing quantities, subtract the normal field from ``coef`` before
+   building the model, with :py:func:`subtract_normal_field`, which rescales the normal
+   coefficients to the model's ``GM`` and ``a``.
 
 Geodetic helpers
 ================
