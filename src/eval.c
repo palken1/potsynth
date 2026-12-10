@@ -41,6 +41,7 @@
 #define POTSYNTH_CHUNK_GRID          256         /* default chunk: one point per this many bytes of grid */
 #define POTSYNTH_SPARSE              8           /* points per window area below which the next window is requested */
 #define POTSYNTH_AHEAD               4           /* points ahead whose memory is requested */
+#define POTSYNTH_SORT_THREADS        8           /* threads that sort a chunk, at most (sort_threads()) */
 
 /* a point may lie this far outside the radial range of the model, relative to the range
  * (in a/r, half its width) or, with radial functions of the caller, to r: the rounding of a
@@ -1214,11 +1215,16 @@ sort_bins(const potsynth_workspace * w, const size_t nc, const int nts, int * sh
   return nbins;
 }
 
-/* threads that sort a chunk of nc points */
+/* threads that sort a chunk of nc points: at most POTSYNTH_SORT_THREADS. The block of the
+ * sort grows with the threads that sort (sort_bins()), and with many threads the points
+ * of a block would lie too far apart in the grid (calls of 1e6 points on 96 threads were
+ * slower than with a fixed block of 16 cells); the sort itself is a small part of the work */
 static int
 sort_threads(const size_t nc, const potsynth_eval_workspace * ew)
 {
-  return (nc >= POTSYNTH_PAR_MIN) ? ew->nthreads : 1;
+  const int nts = (ew->nthreads < POTSYNTH_SORT_THREADS) ? ew->nthreads : POTSYNTH_SORT_THREADS;
+
+  return (nc >= POTSYNTH_PAR_MIN) ? nts : 1;
 }
 
 /* counters of the sort of a chunk of nc points: one row of bins for each thread */
@@ -1546,6 +1552,8 @@ eval_direct(const size_t n, const double * r, const double * theta, const double
   const int unit = (nblk >= (ptrdiff_t) 64 * ew->nthreads) ? 16 : 1;
   int fail = 0;
   ptrdiff_t blk;
+
+  (void) unit; /* used only by the OpenMP schedule */
 
 #pragma omp parallel for private(blk) schedule(dynamic, unit) num_threads(ew->nthreads) reduction(|:fail) if (nblk > 1)
   for (blk = 0; blk < nblk; ++blk)
