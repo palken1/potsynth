@@ -89,20 +89,22 @@ direct sum is fast.
 
 ## Performance
 
-Times for 10^6 random points between 250 and 800 km altitude with eps = 1e-10, on 16
-threads of an Intel Core Ultra 7 265H, compared with the library's own direct sum:
+Times for 10^6 random points between 250 and 800 km altitude, for the three components
+of a magnetic field with eps = 1e-10, on 12 threads (one per core) of two Intel Xeon
+E5-2620 v3 processors, compared with the library's own direct sum:
 
 | L    | grid    | set-up  | evaluation | direct sum | speedup |
 |------|---------|---------|------------|------------|---------|
-| 13   | 0.4 MB  | 0.004 s | 0.044 s    | 0.023 s    | 0.5x    |
-| 60   | 7 MB    | 0.008 s | 0.053 s    | 0.21 s     | 3.8x    |
-| 185  | 64 MB   | 0.073 s | 0.072 s    | 1.6 s      | 23x     |
-| 400  | 288 MB  | 0.25 s  | 0.076 s    | 10.8 s     | 141x    |
-| 720  | 0.9 GB  | 1.1 s   | 0.19 s     | 39 s       | 205x    |
+| 13   | 0.4 MB  | 0.005 s | 0.065 s    | 0.05 s     | 0.8x    |
+| 60   | 7 MB    | 0.012 s | 0.085 s    | 0.39 s     | 4.6x    |
+| 185  | 73 MB   | 0.068 s | 0.155 s    | 2.4 s      | 15x     |
+| 400  | 370 MB  | 0.30 s  | 0.125 s    | 10.2 s     | 81x     |
+| 720  | 1.2 GB  | 1.05 s  | 0.161 s    | 35 s       | 215x    |
+| 2190 | 11.2 GB | 14.1 s  | 0.445 s    | 344 s      | 774x    |
 
-The set-up is repaid after about 20,000 to 50,000 points. The grid takes memory: about
-64 L^2 bytes for each output and radial function, which is several gigabytes for a
-gravity model of degree 2190.
+The speedup leaves out the set-up, which is repaid after about 30,000 to 40,000 points
+from degree 60 on. The grid takes memory: about 64 L^2 bytes for each output and radial
+function, 11 GB for these three outputs at degree 2190.
 
 ## Documentation
 

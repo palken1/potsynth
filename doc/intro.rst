@@ -118,30 +118,36 @@ Performance
 ===========
 
 Timings are wall-clock times for :math:`M = 10^6` random points in the 250--800 km
-shell, with :math:`\varepsilon = 10^{-10}`, on 16 threads of an Intel Core Ultra 7
-265H:
+shell, for the three components of a magnetic field (``tests/bench.c``, best of 3), with
+:math:`\varepsilon = 10^{-10}`, on 12 threads (one per core) of two Intel Xeon E5-2620 v3
+processors, with the memory bound to the first. The speedup leaves out the set-up.
 
 =====  ========  ========  ==========  ============  ========
 L      grid      set-up    fast eval   direct eval   speedup
 =====  ========  ========  ==========  ============  ========
-13     0.4 MB    0.004 s   0.044 s     0.023 s       0.5
-20     1.0 MB    0.006 s   0.046 s     0.041 s       0.9
-30     2.1 MB    0.005 s   0.051 s     0.080 s       1.6
-60     6.8 MB    0.008 s   0.053 s     0.21 s        3.8
-133    29 MB     0.043 s   0.058 s     0.75 s        13
-185    64 MB     0.073 s   0.072 s     1.6 s         23
-400    288 MB    0.25 s    0.076 s     10.8 s        141
-720    922 MB    1.1 s     0.19 s      39 s          205
+13     0.4 MB    0.005 s   0.065 s     0.05 s        0.8
+20     1.1 MB    0.006 s   0.083 s     0.09 s        1.0
+30     2.1 MB    0.007 s   0.079 s     0.14 s        1.8
+60     6.8 MB    0.012 s   0.085 s     0.39 s        4.6
+133    39 MB     0.040 s   0.104 s     1.37 s        13
+185    73 MB     0.068 s   0.155 s     2.37 s        15
+400    370 MB    0.30 s    0.125 s     10.2 s        81
+720    1.2 GB    1.05 s    0.161 s     34.6 s        215
+2190   11.2 GB   14.1 s    0.445 s     344 s         774
 =====  ========  ========  ==========  ============  ========
+
+At :math:`L = 185` the rows of this grid lie a multiple of 32 KiB apart, so on this
+processor they compete for the same cache sets, and the evaluation takes about 30 % longer
+than at :math:`L = 188`.
 
 At :math:`L = 185` on a single thread:
 
 ====================  ======  ========  ==========  ============  ========
 accuracy              w       set-up    fast eval   direct eval   speedup
 ====================  ======  ========  ==========  ============  ========
-:math:`10^{-6}`       7       0.15 s    0.23 s      12.0 s        52
-:math:`10^{-10}`      11      0.15 s    0.49 s      11.1 s        23
-:math:`10^{-14}`      15      0.19 s    1.00 s      11.9 s        12
+:math:`10^{-6}`       7       0.16 s    0.38 s      20.9 s        55
+:math:`10^{-10}`      11      0.22 s    1.31 s      20.9 s        16
+:math:`10^{-14}`      15      0.31 s    1.59 s      20.8 s        13
 ====================  ======  ========  ==========  ============  ========
 
 The direct method is itself 4.5--9.5 times faster than a conventional implementation

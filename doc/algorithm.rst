@@ -866,9 +866,10 @@ when a functional needs it. The full tensor (five functionals, eight terms) cost
 times as much per point as the three components of :math:`\mathbf{B}`.
 
 The fast method uses the same terms during set-up (see Step 2), and its grid needs no
-extra resolution (see *Bandwidth* below). With :math:`L = 185` and :math:`10^6` points
-on 16 threads, the full tensor takes 0.15 s to set up and 0.13 µs per point, against
-0.08 s and 0.09 µs for the three components of :math:`\mathbf{B}`.
+extra resolution (see *Bandwidth* below). For LCS-1 (:math:`L = 185`) at
+:math:`\varepsilon = 10^{-10}`, on 12 threads (one per core) of two Intel Xeon E5-2620 v3,
+:math:`\mathbf{B}` with its full tensor takes 0.16 s to set up and 0.18 µs per point at
+satellite positions, against 0.06 s and 0.09 µs for :math:`\mathbf{B}` alone.
 
 **Bandwidth.** On the doubled sphere, :math:`\mathcal{A}_l^m` and :math:`\mathcal{B}_l^m`
 are trigonometric polynomials in :math:`\theta` of degree at most :math:`l`. For
@@ -995,13 +996,15 @@ Cost and memory
 - A model with radial functions of the caller has no radial step; its
   :math:`n_{ch}` is the number of functionals times the number of radial functions.
 
-In practice set-up takes about 0.07 s at :math:`L = 185` and about 1 s at :math:`L = 720`
-on 16 threads.
+In practice set-up takes about 0.07 s at :math:`L = 185`, 1 s at :math:`L = 720` and 14 s at
+:math:`L = 2190` for three functionals, on 12 threads (one per core) of two Intel Xeon
+E5-2620 v3.
 
 **Memory.** The grid holds :math:`n_{rows} \times n_{cols} \times n_{ch}` doubles, with
 :math:`n_{rows} \approx n_f/2 + w`, :math:`n_{cols} \approx n_f + 1.5w` and
 :math:`n_f \approx \sigma(2L+1)`. That is roughly :math:`16\sigma^2 L^2\, n_{ch}` bytes:
-64 MB at :math:`L = 185` and :math:`\varepsilon = 10^{-10}`, 0.9 GB at :math:`L = 720`.
+for three functionals at :math:`\varepsilon = 10^{-10}`, 73 MB at :math:`L = 185` and 1.2 GB at
+:math:`L = 720` (:math:`\rho = 10` and 11).
 With a colatitude range of the points (step 4), :math:`n_{rows}` is the number of rows of
 the range plus :math:`w`. During the set-up the model also holds a copy of its
 coefficients, which is freed when the grid is built. A model that has been set up can be
@@ -1014,8 +1017,8 @@ written to a file and read on later runs (:c:func:`potsynth_write`).
 - about :math:`\rho K` operations for the radial values.
 
 None of these depend on :math:`L`. At :math:`\varepsilon = 10^{-10}`
-(:math:`w = 11`, :math:`n_{ch} = 27`) this is about 3300 multiply-adds, or 0.5 µs per
-point on one core.
+(:math:`w = 11`, :math:`n_{ch} = 27`) this is about 3300 multiply-adds; for :math:`\mathbf{B}` of
+LCS-1 (:math:`L = 185`) a point takes 0.73 µs on one core of an Intel Xeon E5-2620 v3.
 
 For thousands of grid functionals the window of a point no longer fits in the cache
 (:math:`8 n_{ch} w^2` bytes: 9 MB for :math:`n_{ch} = 8000`, :math:`w = 12`), and the time
@@ -1037,9 +1040,9 @@ Choosing between the methods
 
 The fast method has a one-time set-up cost: building the grid. After that, each point
 is much cheaper than with the direct method. So the direct method is faster for few
-points and the fast method for many. The table gives measured times on 16 threads with
-:math:`\varepsilon = 10^{-10}`: magnetic models with 3 functionals, and EGM2008
-(:math:`L = 2190`) with 1 functional. The fast per-point time is the evaluation time for
+points and the fast method for many. The table gives measured times on 12 threads (one per
+core) of two Intel Xeon E5-2620 v3, with :math:`\varepsilon = 10^{-10}`, for random magnetic
+models with 3 functionals (``tests/bench.c``, best of 3). The fast per-point time is the evaluation time for
 :math:`10^6` points divided by :math:`10^6`; the direct per-point time was measured on
 :math:`2 \times 10^4` points (it does not depend on the number of points). Set-up is not
 included in the per-point times.
@@ -1047,36 +1050,35 @@ included in the per-point times.
 =====  =========  ===============  =============  ==================
 L      set-up     direct, per pt   fast, per pt   break-even points
 =====  =========  ===============  =============  ==================
-13                0.023 µs         0.044 µs       never
-30     0.005 s    0.080 µs         0.051 µs       about 170 000
-60     0.008 s    0.21 µs          0.053 µs       about 50 000
-185    0.073 s    1.6 µs           0.072 µs       about 48 000
-400    0.25 s     10.8 µs          0.076 µs       about 23 000
-720    1.1 s      39 µs            0.19 µs        about 28 000
-2190   7.6 s      222 µs           0.24 µs        about 35 000
+13     0.005 s    0.05 µs          0.065 µs       never
+30     0.007 s    0.14 µs          0.079 µs       about 110 000
+60     0.012 s    0.39 µs          0.085 µs       about 40 000
+185    0.068 s    2.4 µs           0.155 µs       about 31 000
+400    0.30 s     10.2 µs          0.125 µs       about 30 000
+720    1.05 s     35 µs            0.161 µs       about 30 000
+2190   14.1 s     344 µs           0.445 µs       about 41 000
 =====  =========  ===============  =============  ==================
 
 The direct method's cost per point is constant. The fast method's is constant only for
 large point sets: each call also has a fixed cost (starting the threads, sorting the points
 into grid blocks), and larger grids need denser points before neighboring points share
-cached grid rows. Measured fast evaluation time per point (16 threads,
-:math:`\varepsilon = 10^{-10}`, 3 functionals, ``tests/bench.c``, best of 3):
+cached grid rows. Measured fast evaluation time per point (12 threads as
+above, :math:`\varepsilon = 10^{-10}`, 3 functionals, ``tests/bench.c``, best of 3):
 
 ==============================  ========  ========  ========  ========  ========
 points                          1000      10 000    100 000   1e6       1e7
 ==============================  ========  ========  ========  ========  ========
-:math:`L = 185` (grid 64 MB)    2.8 µs    0.21 µs   0.073 µs  0.064 µs  0.073 µs
-:math:`L = 720` (grid 0.9 GB)   3.1 µs    0.78 µs   0.26 µs   0.18 µs   0.17 µs
+:math:`L = 185` (grid 73 MB)    5.1 µs    0.66 µs   0.19 µs   0.15 µs   0.15 µs
+:math:`L = 720` (grid 1.2 GB)   4.7 µs    2.7 µs    0.45 µs   0.16 µs   0.14 µs
 ==============================  ========  ========  ========  ========  ========
 
-Above about :math:`10^5` points (:math:`L = 185`) or :math:`10^6` points (:math:`L = 720`)
-the time per point is essentially constant; for :math:`10^3` points the fixed cost of about
-3 ms per call dominates.
+From about :math:`10^6` points the time per point is essentially constant; for :math:`10^3`
+points the fixed cost of about 5 ms per call dominates.
 
-Above about :math:`L = 50`, the break-even lies between about 20 000 and 50 000 points,
+Above about :math:`L = 50`, the break-even lies between about 30 000 and 40 000 points,
 because both the set-up and the direct sum grow with :math:`L`. Beyond it the fast
-method wins by a growing factor: about 30 times at :math:`10^6` points and 200 times at
-:math:`10^7` points for EGM2008.
+method wins by a growing factor: about 24 times at :math:`10^6` points and 190 times at
+:math:`10^7` points at :math:`L = 2190`, set-up included.
 
 If the expected number of points is given (``npts_hint``), ``POTSYNTH_METHOD_AUTO``
 compares the estimated totals :math:`t_{setup} + n\,t_{fast}` and :math:`n\,t_{direct}`
