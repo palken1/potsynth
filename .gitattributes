@@ -2,3 +2,8 @@
 # except the extended-precision synthesis that tests/gen_reference.py uses
 /prototype/** export-ignore
 /prototype/refld.py -export-ignore
+# nor the git and CI files: the archive is the source distribution
+/.gitattributes export-ignore
+/.gitignore export-ignore
+/doc/.gitignore export-ignore
+/.github export-ignore

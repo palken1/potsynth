@@ -33,8 +33,10 @@
    (a paper), the library must be the same in the release:
    `git diff <computed>..HEAD -- src include python CMakeLists.txt` prints nothing.
 
-7. **Archive and DOI.** The archive of the tag leaves out `prototype/` (`.gitattributes`);
-   check with `git archive HEAD | tar -t | grep prototype` (no output). Before the GitHub
+7. **Archive and DOI.** The archive of the tag is the source distribution: it leaves out
+   `prototype/` except `prototype/refld.py`, and the git and CI files (`.gitattributes`); check
+   with `git archive HEAD | tar -t | grep -E '^[.]|/[.]|prototype'` (only `prototype/` and
+   `prototype/refld.py`). Before the GitHub
    release exists, switch the repository on in Zenodo (GitHub page of the Zenodo account):
    Zenodo archives a release when it is published, and takes the title, authors and
    license from `CITATION.cff`.
