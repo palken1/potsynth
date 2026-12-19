@@ -12,6 +12,7 @@ authors:
     orcid: "https://orcid.org/0000-0002-8364-0307"
     affiliation: "Department of Physics and Astronomy, University of Calgary"
 version: 0.1.0
+date-released: 2026-12-19
 license: BSD-3-Clause
 repository-code: "https://github.com/palken1/potsynth"
 abstract: >-

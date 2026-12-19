@@ -4,7 +4,7 @@ All notable changes to potsynth are listed here. Versions follow
 [semantic versioning](https://semver.org); before 1.0 the interface may still change
 between minor versions.
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-19)
 
 First public release. Terminology as in the paper (Alken and Burchill): a *functional* is
 one linear functional of the potential, and an *irreducible component* is the set of
