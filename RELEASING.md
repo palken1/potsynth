@@ -33,24 +33,20 @@
    (a paper), the library must be the same in the release:
    `git diff <computed>..HEAD -- src include python CMakeLists.txt` prints nothing.
 
-7. **Archive and DOI.** The archive of the tag is the source distribution: it leaves out
+7. **Archive.** The archive of the tag is the source distribution: it leaves out
    `prototype/` except `prototype/refld.py`, and the git and CI files (`.gitattributes`); check
    with `git archive HEAD | tar -t | grep -E '^[.]|/[.]|prototype'` (only `prototype/` and
-   `prototype/refld.py`). Before the GitHub
-   release exists, switch the repository on in Zenodo (GitHub page of the Zenodo account):
-   Zenodo archives a release when it is published, and takes the title, authors and
-   license from `CITATION.cff`.
+   `prototype/refld.py`).
 
 8. **Tag.** `git tag -a vx.y.z -m "potsynth x.y.z"` and `git push origin vx.y.z`. The
    tag starts the Wheels workflow again.
 
 9. **GitHub release.** Create a release from the tag, with the changelog section as the
-   notes, and attach the wheels and the sdist (artifacts of the Wheels run). Check the
-   record that Zenodo makes of it.
+   notes, and attach the wheels and the sdist (artifacts of the Wheels run).
 
 10. **PyPI.** Upload the wheels and the sdist of the tag (`twine upload`), then check
     `pip install potsynth` in a new environment.
 
-11. **After the release.** Add the DOI to `CITATION.cff` (`doi:`, and `preferred-citation`
-    once the paper has one) and to the README; add a new "(unreleased)" section at the top
-    of `CHANGELOG.md`.
+11. **After the release.** If the release has a DOI, add it to `CITATION.cff` (`doi:`, and
+    `preferred-citation` once the paper has one) and to the README; add a new "(unreleased)"
+    section at the top of `CHANGELOG.md`.
